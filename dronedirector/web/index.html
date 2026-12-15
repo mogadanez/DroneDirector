@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>DroneDirector</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="/style.css?v=2">
+</head>
+<body>
+<header id="top">
+  <div class="bar">
+    <b class="logo">DroneDirector</b>
+    <span id="folder" class="muted"></span>
+    <span id="summary"></span>
+    <span class="spacer"></span>
+    <button id="btnScan" title="Analyze new clips in the folder and make player proxies">Rescan folder</button>
+  </div>
+  <div id="params"></div>
+  <div class="bar">
+    <button id="btnDefaults" title="Reset all cutting params to their defaults">Default params</button>
+    <span id="changed" class="muted"></span>
+    <span class="spacer"></span>
+    <label>bitrate <input id="bitrate" size="5"></label>
+    <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware HEVC</option><option value="x265">x265</option></select></label>
+    <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>
+    <button id="btnExport" class="primary">Export</button>
+  </div>
+  <div id="jobline" hidden><progress id="jobbar"></progress><span id="jobtext"></span></div>
+</header>
+<main>
+  <section id="left">
+    <div id="legend"></div>
+    <div id="rows"></div>
+  </section>
+  <aside id="side">
+    <div id="playerbox">
+      <video id="player" controls muted playsinline preload="auto"></video>
+      <div id="noproxy" hidden>Player proxy is still being made…</div>
+    </div>
+    <div id="transport"><span id="nowclip" class="muted">pick a clip</span><span class="spacer"></span><span id="nowtime"></span></div>
+    <div id="info"><p class="muted">Click a marker, a piece or a clip name to see everything about it here.
+      Piece edges on the timeline can be dragged with the mouse.</p>
+      <p class="muted keys">Space: play/pause · ← →: ±1 s (Shift: ±5 s) · I / O: start / end of the selected piece at the player frame</p></div>
+  </aside>
+</main>
+<div id="toast" hidden></div>
+<script src="/app.js?v=2"></script>
+</body>
+</html>

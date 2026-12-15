@@ -1,0 +1,216 @@
+"""A project is a folder of clips. The cutting plan is one JSON (output, and input of the next run).
+
+<folder>/dronedirector.json         plan: params, edits, markers, pieces
+<folder>/.dronedirector/cache/      camera motion (npz)
+<folder>/.dronedirector/proxy/      light copies for the page player
+<folder>/.dronedirector/luts/       LUTs of exported pieces
+<folder>/cuts/                      export: <clip>_NN.mp4, segments.csv, _preview/
+
+User edits per clip (clips[].edits):
+  allow    [{type, start, end}]  whitelisted markers: that detector does not cut here
+  pinned   [{start, end}]        manual pieces (moved bounds / added), used as they are
+  excluded [{start, end}]        auto pieces not to export
+"""
+import csv
+import json
+import threading
+from datetime import datetime
+from pathlib import Path
+
+from . import segment
+
+VIDEO_EXT = {".mp4", ".mov"}
+PLAN_NAME = "dronedirector.json"
+VERSION = 1
+EXPORT_DEFAULTS = dict(out="cuts", encoder="auto", bitrate="100M", crf=16, jobs=3)
+
+
+def empty_edits():
+    return dict(allow=[], pinned=[], excluded=[])
+
+
+def overlap(a0, a1, b0, b1):
+    return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def piece_base(stem):
+    return stem.removesuffix("_D")
+
+
+class Project:
+    def __init__(self, folder, plan_path=None, reset=False):
+        self.folder = Path(folder).expanduser().resolve()
+        self.ws = self.folder / ".dronedirector"
+        self.plan_path = Path(plan_path).expanduser().resolve() if plan_path else self.folder / PLAN_NAME
+        self.lock = threading.RLock()
+        self.params = dict(segment.DEFAULTS)
+        self.export = dict(EXPORT_DEFAULTS)
+        self.edits = {}
+        self._sig = {}
+        self.plan = None
+        if self.plan_path.exists() and not reset:
+            self._load(json.loads(self.plan_path.read_text()))
+
+    # --- paths -----------------------------------------------------------------
+    @property
+    def out(self):
+        o = Path(self.export["out"]).expanduser()
+        return o if o.is_absolute() else self.folder / o
+
+    def cache_file(self, clip):
+        return self.ws / "cache" / f"{Path(clip).stem}.npz"
+
+    def proxy_file(self, clip):
+        return self.ws / "proxy" / f"{Path(clip).stem}.mp4"
+
+    def clips(self):
+        return sorted(f for f in self.folder.iterdir()
+                      if f.suffix.lower() in VIDEO_EXT and not f.name.startswith("."))
+
+    def clip_by_stem(self, stem):
+        for c in self.clips():
+            if c.stem == stem:
+                return c
+        raise KeyError(stem)
+
+    # --- load / save -----------------------------------------------------------
+    def _load(self, data):
+        self.params.update({k: float(v) for k, v in data.get("params", {}).items()
+                            if k in segment.DEFAULTS})
+        self.export.update({k: v for k, v in data.get("export", {}).items() if k in EXPORT_DEFAULTS})
+        for c in data.get("clips", []):
+            e = empty_edits()
+            e.update({k: v for k, v in (c.get("edits") or {}).items() if k in e})
+            if any(e.values()):
+                self.edits[c["stem"]] = e
+
+    def apply(self, data):
+        """Edits from the page: {params?, export?, edits?: {stem: edits}}."""
+        with self.lock:
+            if "params" in data:
+                self.params = dict(segment.DEFAULTS)
+                self.params.update({k: float(v) for k, v in data["params"].items()
+                                    if k in segment.DEFAULTS})
+            if "export" in data:
+                self.export.update({k: v for k, v in data["export"].items() if k in EXPORT_DEFAULTS})
+                self.export["jobs"] = int(self.export["jobs"])
+                self.export["crf"] = int(self.export["crf"])
+            for stem, e in (data.get("edits") or {}).items():
+                ee = empty_edits()
+                ee.update({k: v for k, v in e.items() if k in ee})
+                self.edits[stem] = ee
+            return self.compute()
+
+    # --- computation -----------------------------------------------------------
+    def signals(self, clip):
+        f = self.cache_file(clip)
+        if not f.exists():
+            return None
+        key = (str(f), f.stat().st_mtime)
+        if self._sig.get(clip.stem, (None,))[0] != key:
+            v, inl, fps, dur = segment.load(f)
+            self._sig[clip.stem] = (key, segment.signals(v, inl, fps), fps, dur)
+        return self._sig[clip.stem][1:]
+
+    def clip_plan(self, clip, edits, params=None):
+        p = params or self.params
+        sig = self.signals(clip)
+        if sig is None:
+            return dict(stem=clip.stem, file=clip.name, analyzed=False, edits=edits,
+                        markers=[], segments=[])
+        sg, fps, dur = sig
+        markers, auto = segment.detect(sg, fps, p, edits["allow"])
+        segs = []
+        for i, pin in enumerate(edits["pinned"]):
+            a = max(0, int(round(pin["start"] * fps)))
+            b = min(len(sg["speed"]), int(round(pin["end"] * fps)))
+            s, e = round(float(pin["start"]), 3), round(float(pin["end"]), 3)
+            segs.append(dict(start=s, end=e, dur=round(e - s, 2), status="ok", kind="pinned",
+                             pin=i, enabled=True, **segment.describe(sg, fps, a, b)))
+        for s in auto:
+            if any(overlap(s["start"], s["end"], x["start"], x["end"]) > 0.3 for x in segs
+                   if x["kind"] == "pinned"):
+                continue   # replaced by a manual piece
+            s["kind"] = "auto"
+            s["enabled"] = s["status"] == "ok" and not any(
+                overlap(s["start"], s["end"], x["start"], x["end"]) >= 0.5 * s["dur"]
+                for x in edits["excluded"])
+            segs.append(s)
+        segs.sort(key=lambda s: s["start"])
+        n = 0
+        for s in segs:
+            if s["enabled"]:
+                n += 1
+                s["name"] = f"{piece_base(clip.stem)}_{n:02d}"
+            s["id"] = f"{clip.stem}@{s['start']:.2f}"
+        return dict(stem=clip.stem, file=clip.name, analyzed=True, fps=round(fps, 3),
+                    duration=round(dur, 2), edits=edits, markers=markers, segments=segs,
+                    curve=[round(float(x), 4) for x in sg["speed"][::max(1, int(fps / 5))]])
+
+    def exported_rows(self):
+        f = self.out / "segments.csv"
+        if not f.exists():
+            return {}
+        with open(f) as fh:
+            return {r["file"]: r for r in csv.DictReader(fh)}
+
+    def compute(self, save=True):
+        with self.lock:
+            rows = self.exported_rows()
+            clips = []
+            for c in self.clips():
+                cp = self.clip_plan(c, self.edits.get(c.stem) or empty_edits())
+                cp["proxy"] = self.proxy_file(c).exists()
+                for s in cp["segments"]:
+                    r = rows.get(f"{s.get('name')}.mp4")
+                    s["exported"] = bool(
+                        r and (self.out / r["file"]).exists()
+                        and abs(float(r["start"]) - s["start"]) < 0.05
+                        and abs(float(r["end"]) - s["end"]) < 0.05)
+                clips.append(cp)
+            on = [s for c in clips for s in c["segments"] if s["enabled"]]
+            self.plan = dict(
+                version=VERSION, tool="DroneDirector",
+                computed=datetime.now().isoformat(timespec="seconds"),
+                folder=str(self.folder), params=self.params, export=self.export,
+                summary=dict(clips=len(clips), pieces=len(on),
+                             seconds=round(sum(s["dur"] for s in on), 1),
+                             exported=sum(s["exported"] for s in on),
+                             markers=sum(len(c["markers"]) for c in clips)),
+                clips=clips)
+            if save:
+                self.save()
+            return self.plan
+
+    def save(self):
+        tmp = self.plan_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(self.plan, ensure_ascii=False, indent=1))
+        tmp.replace(self.plan_path)
+
+    def whatif(self, stem, marker_id):
+        """What changes if a marker is allowed (or disallowed again)."""
+        with self.lock:
+            clip = self.clip_by_stem(stem)
+            edits = self.edits.get(stem) or empty_edits()
+            cur = self.clip_plan(clip, edits)
+            m = next((x for x in cur["markers"] if x["id"] == marker_id), None)
+            if m is None:
+                return dict(error="marker not found")
+            e2 = json.loads(json.dumps(edits))
+            if m["allowed"]:
+                e2["allow"] = [x for x in e2["allow"] if not (
+                    x["type"] == m["type"] and x["start"] < m["end"] + 0.05 and x["end"] > m["start"] - 0.05)]
+            else:
+                e2["allow"].append(dict(type=m["type"], start=m["start"], end=m["end"]))
+            new = self.clip_plan(clip, e2)
+            key = lambda s: (round(s["start"], 1), round(s["end"], 1))
+            a = {key(s): s for s in cur["segments"] if s["enabled"]}
+            b = {key(s): s for s in new["segments"] if s["enabled"]}
+            # other markers at the same spot that still cut
+            others = [x for x in cur["markers"] if x["id"] != m["id"] and not x["allowed"]
+                      and x["start"] < m["end"] + segment.DEFAULTS["trim"]
+                      and x["end"] > m["start"] - segment.DEFAULTS["trim"]]
+            return dict(added=[b[k] for k in b if k not in a],
+                        removed=[a[k] for k in a if k not in b],
+                        blocking=others, allow=e2["allow"])
+

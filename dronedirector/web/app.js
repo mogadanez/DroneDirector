@@ -1,0 +1,479 @@
+"use strict";
+// DroneDirector: cutting moderation page.
+const $ = (s, el = document) => el.querySelector(s);
+const video = $("#player");
+const S = { plan: null, meta: null, job: null, sel: null, stem: null, range: null, busy: false };
+
+function h(tag, attrs = {}, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k === "class") el.className = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const c of kids.flat()) if (c !== null && c !== undefined && c !== false)
+    el.append(c instanceof Node ? c : document.createTextNode(String(c)));
+  return el;
+}
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const fmtT = (t) => t < 60 ? t.toFixed(1) : `${Math.floor(t / 60)}:${(t % 60).toFixed(1).padStart(4, "0")}`;
+const fmtDur = (t) => `${Math.floor(t / 60)}:${String(Math.round(t % 60)).padStart(2, "0")}`;
+const pc = (t, clip) => `${(100 * t / clip.duration).toFixed(3)}%`;
+const byStem = (stem) => S.plan.clips.find((c) => c.stem === stem);
+const ov = (a0, a1, b0, b1) => Math.max(0, Math.min(a1, b1) - Math.max(a0, b0));
+const typeName = (t) => (S.meta.types[t] || {}).name || t;
+function short(stem) {
+  const m = stem.match(/_(\d{8})(\d{6})_(\d{4})/);
+  return m ? { num: m[3], time: `${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4)}` } : { num: stem, time: "" };
+}
+function toast(msg) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.tm); toast.tm = setTimeout(() => (t.hidden = true), 5000);
+}
+
+// --- server ----------------------------------------------------------------
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const j = await r.json();
+  if (!r.ok) throw new Error(j && j.error || `HTTP ${r.status}`);
+  return j;
+}
+function setPayload(p) {
+  S.plan = p.plan; S.meta = p.meta;
+  if ("job" in p) setJob(p.job);
+  render();
+}
+async function save(update) {
+  try { setPayload(await api("/api/plan", update)); } catch (e) { toast(e.message); }
+}
+const saveEdits = (clip, edits) => save({ edits: { [clip.stem]: edits } });
+
+// --- params ----------------------------------------------------------------
+function buildParams() {
+  const box = $("#params"); box.innerHTML = "";
+  const groups = {};
+  for (const [k, [grp, label, about]] of Object.entries(S.meta.params)) {
+    if (!groups[grp]) { groups[grp] = h("fieldset", {}, h("legend", {}, grp)); box.append(groups[grp]); }
+    const inp = h("input", { type: "number", step: "any", id: `p_${k}`, title: `${k}: ${about}\ndefault ${S.meta.defaults[k]}`,
+      onchange: () => { const v = parseFloat(inp.value); if (!isNaN(v)) save({ params: { ...S.plan.params, [k]: v } }); } });
+    groups[grp].append(h("label", { title: inp.title }, label, inp));
+  }
+  // Enter applies (a number field applies when it loses focus)
+  box.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.target.blur(); });
+  for (const id of ["bitrate", "jobs"]) $(`#${id}`).addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.target.blur(); });
+  for (const id of ["bitrate", "encoder", "jobs"])
+    $(`#${id}`).onchange = () => save({ export: { ...S.plan.export, [id]: id === "jobs" ? parseInt($("#jobs").value) : $(`#${id}`).value } });
+}
+function renderHeader() {
+  const p = S.plan, s = p.summary;
+  $("#folder").textContent = p.folder;
+  $("#summary").innerHTML = `<b>${s.clips}</b> clips · <b>${s.pieces}</b> pieces · <b>${fmtDur(s.seconds)}</b> of video · ${s.exported} exported · ${s.markers} markers`;
+  let changed = 0;
+  for (const k of Object.keys(S.meta.params)) {
+    const inp = $(`#p_${k}`);
+    const isCh = Math.abs(p.params[k] - S.meta.defaults[k]) > 1e-9;
+    changed += isCh;
+    inp.classList.toggle("changed", isCh);
+    if (document.activeElement !== inp) inp.value = p.params[k];
+  }
+  $("#changed").textContent = changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`;
+  for (const id of ["bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
+  const todo = p.clips.flatMap((c) => c.segments).filter((x) => x.enabled && !x.exported);
+  const todoSec = todo.reduce((a, x) => a + x.dur, 0);
+  $("#btnExport").textContent = todo.length ? `Export ${todo.length} piece${todo.length === 1 ? "" : "s"} (${fmtDur(todoSec)})` : "All exported";
+  $("#btnExport").title = `To ${S.meta.out}. Pieces already exported with the same bounds are skipped, stale ones are deleted.`;
+}
+
+function renderLegend() {
+  const L = $("#legend"); L.innerHTML = "";
+  for (const t of ["jerk", "change", "speed", "lost", "split"])
+    L.append(h("span", {}, h("i", { class: `t-${t}` }), typeName(t)));
+  L.append(h("span", {}, h("i", { style: { border: "1.5px dashed #aaa" } }), "allowed"));
+  L.append(h("span", {}, "|"));
+  L.append(h("span", {}, h("i", { style: { background: "var(--ok)" } }), "piece"));
+  L.append(h("span", {}, h("i", { style: { background: "var(--pin)" } }), "manual"));
+  L.append(h("span", {}, h("i", { class: "seg short", style: { position: "static" } }), "short"));
+  L.append(h("span", {}, h("i", { style: { border: "1.5px dashed var(--ok)" } }), "do not export"));
+  L.append(h("span", {}, "✓ exported"));
+}
+
+// --- timelines -------------------------------------------------------------
+function curvePath(clip) {
+  const c = clip.curve || []; if (c.length < 2) return "";
+  const mx = Math.max(0.02, ...c);
+  return c.map((v, i) => `${i ? "L" : "M"}${(1000 * i / (c.length - 1)).toFixed(1)},${(30 - 28 * v / mx).toFixed(1)}`).join("");
+}
+function tickStep(d) { return d <= 20 ? 2 : d <= 45 ? 5 : d <= 120 ? 10 : 30; }
+
+function renderRows() {
+  const box = $("#rows"); box.innerHTML = "";
+  for (const clip of S.plan.clips) box.append(renderRow(clip));
+  updatePlayhead();
+}
+function renderRow(clip) {
+  const nm = short(clip.stem);
+  const on = clip.segments.filter((s) => s.enabled);
+  const row = h("div", { class: `row ${on.length ? "" : "empty"} ${S.stem === clip.stem ? "active" : ""}`, "data-stem": clip.stem });
+  row.append(h("button", { class: "play", title: "Play the clip from the start", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, true); } }, "▶"));
+  row.append(h("div", { class: "name", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, false); } },
+    h("b", {}, nm.num), h("small", {}, `${nm.time} · ${clip.analyzed ? fmtT(clip.duration) + " s" : "not analyzed"}`),
+    h("small", {}, `${on.length} pc · ${on.reduce((a, s) => a + s.dur, 0).toFixed(0)} s`)));
+  const track = h("div", { class: "track" });
+  row.append(track);
+  if (!clip.analyzed) { track.append(h("div", { class: "muted", style: { padding: "18px 10px" } }, "clip is not analyzed yet: use Rescan folder")); return row; }
+  track.addEventListener("click", (ev) => {
+    if (ev.target !== track && !ev.target.classList.contains("band")) return;
+    const r = track.getBoundingClientRect();
+    const t = Math.max(0, Math.min(clip.duration, (ev.clientX - r.left) / r.width * clip.duration));
+    select({ kind: "clip", stem: clip.stem });
+    loadClip(clip.stem, t, true);
+  });
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", "curve"); svg.setAttribute("viewBox", "0 0 1000 30"); svg.setAttribute("preserveAspectRatio", "none");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", curvePath(clip));
+  svg.append(path); track.append(svg);
+  for (const m of clip.markers) {
+    const w = Math.max(m.end - m.start, 0.05);
+    if (!m.allowed) track.append(h("div", { class: `band t-${m.type}`, style: { left: pc(m.start, clip), width: pc(w, clip) } }));
+    const sel = S.sel && S.sel.kind === "mk" && S.sel.stem === clip.stem && S.sel.id === m.id;
+    track.append(h("div", { class: `mk t-${m.type} ${m.allowed ? "allowed" : ""} ${sel ? "sel" : ""}`,
+      style: { left: pc(m.start, clip), width: pc(w, clip) },
+      title: `${typeName(m.type)} ${fmtT(m.start)}–${fmtT(m.end)} s${m.allowed ? " (allowed)" : ""}`,
+      onclick: (ev) => { ev.stopPropagation(); selectMarker(clip, m, true); } }));
+  }
+  for (const s of clip.segments) track.append(renderSeg(clip, s, track));
+  const ticks = h("div", { class: "ticks" });
+  const st = tickStep(clip.duration);
+  for (let t = st; t < clip.duration - st * 0.4; t += st) ticks.append(h("span", { style: { left: pc(t, clip) } }, t));
+  track.append(ticks);
+  track.append(h("div", { class: "playhead", hidden: S.stem !== clip.stem }));
+  return row;
+}
+function segClass(s) {
+  return ["seg", s.status === "short" && s.kind === "auto" ? "short" : "ok", s.kind === "pinned" ? "pinned" : "",
+    !s.enabled && !(s.status === "short" && s.kind === "auto") ? "off" : ""].join(" ");
+}
+function segLabel(s) { return `${s.exported ? "✓ " : ""}${s.kind === "pinned" ? "✎ " : ""}${fmtT(s.start)}–${fmtT(s.end)}`; }
+function renderSeg(clip, s, track) {
+  const sel = S.sel && S.sel.kind === "seg" && S.sel.stem === clip.stem && S.sel.id === s.id;
+  const el = h("div", { class: `${segClass(s)} ${sel ? "sel" : ""}`, style: { left: pc(s.start, clip), width: pc(s.end - s.start, clip) },
+    title: `${segLabel(s)} (${s.dur.toFixed(1)} s) ${s.motion}`,
+    onclick: (ev) => { ev.stopPropagation(); selectSeg(clip, s, true); } });
+  const lab = h("span", {}, segLabel(s));
+  el.append(lab);
+  for (const side of ["l", "r"]) {
+    el.append(h("div", { class: `h ${side}`, title: side === "l" ? "drag the start" : "drag the end",
+      onclick: (ev) => ev.stopPropagation(),
+      onpointerdown: (ev) => startDrag(ev, clip, s, side, el, lab, track) }));
+  }
+  return el;
+}
+
+// --- dragging bounds -------------------------------------------------------
+function startDrag(ev, clip, seg, side, el, lab, track) {
+  ev.stopPropagation(); ev.preventDefault();
+  const r = track.getBoundingClientRect();
+  let s = seg.start, e = seg.end, moved = false;
+  if (S.stem !== clip.stem) loadClip(clip.stem, side === "l" ? s : e, false);
+  video.pause(); S.range = null;
+  const move = (m) => {
+    let t = (m.clientX - r.left) / r.width * clip.duration;
+    t = Math.round(Math.max(0, Math.min(clip.duration, t)) * 10) / 10;
+    if (side === "l") s = Math.min(t, e - 1); else e = Math.max(t, s + 1);
+    moved = true;
+    el.style.left = pc(s, clip); el.style.width = pc(e - s, clip);
+    lab.textContent = `${fmtT(s)}–${fmtT(e)} (${(e - s).toFixed(1)} s)`;
+    seekPreview(side === "l" ? s : e);
+  };
+  const up = () => {
+    window.removeEventListener("pointermove", move);
+    if (moved && (s !== seg.start || e !== seg.end)) pinSegment(clip, seg, s, e);
+    else selectSeg(clip, seg, false);
+  };
+  window.addEventListener("pointermove", move);
+  window.addEventListener("pointerup", up, { once: true });
+}
+let seekPending = null;
+function seekPreview(t) {
+  if (seekPending === null) requestAnimationFrame(() => { if (video.src) video.currentTime = seekPending; seekPending = null; });
+  seekPending = t;
+}
+
+// --- edits -----------------------------------------------------------------
+function pinSegment(clip, seg, start, end) {
+  start = Math.round(Math.max(0, start) * 100) / 100;
+  end = Math.round(Math.min(clip.duration, end) * 100) / 100;
+  if (end - start < 0.5) return toast("piece is too short");
+  const e = clone(clip.edits);
+  if (seg && seg.kind === "pinned") e.pinned[seg.pin] = { start, end };
+  else e.pinned.push({ start, end });
+  e.excluded = e.excluded.filter((x) => ov(x.start, x.end, start, end) < 0.3);
+  S.sel = { kind: "seg", stem: clip.stem, start, end };
+  saveEdits(clip, e);
+}
+function toggleEnabled(clip, seg) {
+  const e = clone(clip.edits);
+  if (seg.kind === "pinned") {
+    if (seg.enabled) e.pinned.splice(seg.pin, 1);      // manual: "do not export" means remove it
+  } else if (seg.enabled) {
+    e.excluded.push({ start: seg.start, end: seg.end });
+  } else {
+    e.excluded = e.excluded.filter((x) => ov(x.start, x.end, seg.start, seg.end) < 0.5 * seg.dur);
+  }
+  S.sel = { kind: "seg", stem: clip.stem, start: seg.start, end: seg.end };
+  saveEdits(clip, e);
+}
+function unpin(clip, seg) {
+  const e = clone(clip.edits); e.pinned.splice(seg.pin, 1);
+  S.sel = { kind: "seg", stem: clip.stem, start: seg.start, end: seg.end };
+  saveEdits(clip, e);
+}
+function toggleAllow(clip, m) {
+  const e = clone(clip.edits);
+  if (m.allowed) e.allow = e.allow.filter((x) => !(x.type === m.type && x.start < m.end + 0.05 && x.end > m.start - 0.05));
+  else e.allow.push({ type: m.type, start: m.start, end: m.end });
+  S.sel = { kind: "mk", stem: clip.stem, type: m.type, start: m.start, end: m.end };
+  saveEdits(clip, e);
+}
+function resetClip(clip) {
+  S.sel = { kind: "clip", stem: clip.stem };
+  saveEdits(clip, { allow: [], pinned: [], excluded: [] });
+}
+
+// --- selection -------------------------------------------------------------
+function select(sel) { S.sel = sel; resolveSel(); renderRows(); renderInfo(); }
+function selectSeg(clip, s, play) {
+  select({ kind: "seg", stem: clip.stem, id: s.id, start: s.start, end: s.end });
+  loadClip(clip.stem, s.start, play, play ? { start: s.start, end: s.end } : null);
+}
+function selectMarker(clip, m, play) {
+  select({ kind: "mk", stem: clip.stem, id: m.id, type: m.type, start: m.start, end: m.end });
+  const a = Math.max(0, m.start - 2), b = Math.min(clip.duration, m.end + 2);
+  loadClip(clip.stem, a, play, { start: a, end: b });
+}
+// ids may change after a recompute: find the "same" object by time
+function resolveSel() {
+  const sel = S.sel; if (!sel || !S.plan) return;
+  const clip = byStem(sel.stem); if (!clip) { S.sel = null; return; }
+  if (sel.kind === "seg") {
+    let best = null, bo = 0;
+    for (const s of clip.segments) { const o = ov(s.start, s.end, sel.start, sel.end); if (o > bo) { bo = o; best = s; } }
+    if (best) Object.assign(sel, { id: best.id, start: best.start, end: best.end }); else S.sel = { kind: "clip", stem: sel.stem };
+  } else if (sel.kind === "mk") {
+    const m = clip.markers.find((x) => x.id === sel.id) ||
+      clip.markers.find((x) => x.type === sel.type && x.start < sel.end + 0.3 && x.end > sel.start - 0.3);
+    if (m) Object.assign(sel, { id: m.id, start: m.start, end: m.end }); else S.sel = { kind: "clip", stem: sel.stem };
+  }
+}
+
+// --- info panel ------------------------------------------------------------
+const pctv = (v) => `${(100 * v).toFixed(2)} % frame/s`;
+function paramLinks(keys) {
+  return keys.map((k) => h("span", { class: "plink", title: S.meta.params[k][2], onclick: () => { const i = $(`#p_${k}`); i.focus(); i.select(); } },
+    `${k} = ${S.plan.params[k]}`)).reduce((acc, x, i) => (i ? acc.concat([", ", x]) : [x]), []);
+}
+function renderInfo() {
+  const box = $("#info");
+  const sel = S.sel;
+  if (!sel) return;
+  const clip = byStem(sel.stem);
+  if (!clip) return;
+  box.innerHTML = "";
+  if (sel.kind === "seg") {
+    const s = clip.segments.find((x) => x.id === sel.id);
+    if (s) return infoSeg(box, clip, s);
+  }
+  if (sel.kind === "mk") {
+    const m = clip.markers.find((x) => x.id === sel.id);
+    if (m) return infoMarker(box, clip, m);
+  }
+  infoClip(box, clip);
+}
+function infoSeg(box, clip, s) {
+  const nm = short(clip.stem);
+  const isShort = s.status === "short" && s.kind === "auto";
+  const badge = isShort ? h("span", { class: "badge short" }, `short: < ${S.plan.params.min_len} s, not exported`)
+    : !s.enabled ? h("span", { class: "badge off" }, "do not export")
+    : s.kind === "pinned" ? h("span", { class: "badge pin" }, "manual, exported") : h("span", { class: "badge ok" }, "exported");
+  box.append(h("h3", {}, `${nm.num} · piece ${fmtT(s.start)}–${fmtT(s.end)}`, badge));
+  const enter = (ev) => { if (ev.key === "Enter") ev.target.blur(); };
+  const fs = h("input", { type: "number", step: "0.1", value: s.start, onkeydown: enter, onchange: () => pinSegment(clip, s, parseFloat(fs.value), s.end) });
+  const fe = h("input", { type: "number", step: "0.1", value: s.end, onkeydown: enter, onchange: () => pinSegment(clip, s, s.start, parseFloat(fe.value)) });
+  const here = () => S.stem === clip.stem ? Math.round(video.currentTime * 100) / 100 : null;
+  box.append(h("table", {},
+    h("tr", {}, h("td", {}, "Start, s"), h("td", {}, fs, " ", h("button", { class: "small", title: "I", onclick: () => here() !== null && pinSegment(clip, s, here(), s.end) }, "← from player"))),
+    h("tr", {}, h("td", {}, "End, s"), h("td", {}, fe, " ", h("button", { class: "small", title: "O", onclick: () => here() !== null && pinSegment(clip, s, s.start, here()) }, "← from player"))),
+    h("tr", {}, h("td", {}, "Length"), h("td", {}, `${s.dur.toFixed(2)} s`, s.dur < S.plan.params.min_len && !isShort ? h("span", { class: "muted" }, ` (below min_len ${S.plan.params.min_len} s)`) : "")),
+    h("tr", {}, h("td", {}, "Motion"), h("td", {}, s.motion)),
+    h("tr", {}, h("td", {}, "Speed"), h("td", {}, pctv(s.speed))),
+    h("tr", {}, h("td", {}, "Jerk (p95)"), h("td", {}, pctv(s.jerk))),
+    h("tr", {}, h("td", {}, "File"), h("td", {}, s.enabled ? `${s.name}.mp4 ${s.exported ? "✓ exported" : "(not exported yet)"}` : "—")),
+    h("tr", {}, h("td", {}, "Source"), h("td", {}, s.kind === "pinned" ? "manual bounds (kept on recompute)" : "auto"))));
+  if (s.exported) box.append(h("img", { class: "preview", src: `/preview/${s.name}.jpg?${Date.now()}` }));
+  const loop = h("input", { type: "checkbox", id: "loop" });
+  const act = h("div", { class: "actions" },
+    h("button", { class: "primary", onclick: () => loadClip(clip.stem, s.start, true, { start: s.start, end: s.end, loop: loop.checked }) }, "▶ Play piece"),
+    h("label", {}, loop, " loop"));
+  if (isShort) act.append(h("button", { onclick: () => pinSegment(clip, null, s.start, s.end) }, "Take it anyway"));
+  else if (s.kind === "pinned") {
+    act.append(h("button", { onclick: () => unpin(clip, s) }, "Back to auto bounds"));
+  } else act.append(h("button", { onclick: () => toggleEnabled(clip, s) }, s.enabled ? "Do not export" : "Export"));
+  box.append(act);
+  box.append(h("p", { class: "muted keys" }, "Drag the piece edges on the timeline (the video shows the frame at the edge). I / O set start / end to the current player frame. Manual bounds do not change on recompute."));
+}
+function fmtMarkerValue(m) {
+  if (m.type === "speed") return [`×${m.value.toFixed(2)} in 2 s`, `×${m.threshold}`];
+  if (m.type === "lost") return [`${m.value.toFixed(1)} s`, `${m.threshold} s`];
+  if (m.type === "split") return [`piece ${m.value} s`, `max_len ${m.threshold} s`];
+  if (m.value === undefined) return null;
+  return [pctv(m.value), pctv(m.threshold)];
+}
+function infoMarker(box, clip, m) {
+  const T = S.meta.types[m.type] || {};
+  box.append(h("h3", {}, h("span", { class: `dot t-${m.type}` }), `${T.name} · ${fmtT(m.start)}–${fmtT(m.end)} s`,
+    m.allowed ? h("span", { class: "badge allowed" }, "allowed: does not cut") : ""));
+  box.append(h("p", {}, T.about || ""));
+  const vals = fmtMarkerValue(m);
+  const rows = [h("tr", {}, h("td", {}, "Clip"), h("td", {}, `${short(clip.stem).num} (${clip.file})`)),
+    h("tr", {}, h("td", {}, "Time"), h("td", {}, `${fmtT(m.start)} – ${fmtT(m.end)} s (${(m.end - m.start).toFixed(2)} s), peak ${fmtT(m.peak)} s`))];
+  if (vals) rows.push(h("tr", {}, h("td", {}, "Value / threshold"), h("td", {}, `${vals[0]} / ${vals[1]}`, m.ratio ? ` (×${m.ratio})` : "")));
+  if (m.speed_before !== undefined) rows.push(h("tr", {}, h("td", {}, "Speed before / after"), h("td", {}, `${pctv(m.speed_before)} → ${pctv(m.speed_after)}`)));
+  if ((T.params || []).length) rows.push(h("tr", {}, h("td", {}, "Params"), h("td", {}, paramLinks(T.params))));
+  box.append(h("table", {}, rows));
+  const wi = h("div", { class: "whatif muted" }, "working out what would change…");
+  box.append(wi);
+  const act = h("div", { class: "actions" },
+    h("button", { onclick: () => { const a = Math.max(0, m.start - 2), b = Math.min(clip.duration, m.end + 2); loadClip(clip.stem, a, true, { start: a, end: b }); } }, "▶ Show (±2 s)"));
+  if (m.type !== "drift") act.append(h("button", { class: m.allowed ? "" : "primary", onclick: () => toggleAllow(clip, m) },
+    m.allowed ? "Cut here again" : (m.type === "split" ? "Allow: do not split the piece" : "Allow marker")));
+  box.append(act);
+  box.append(h("p", { class: "muted keys" }, "Allowing affects this marker only: this detector does not cut here, all other thresholds stay the same. It is saved in the plan and survives recomputing with other params."));
+  if (m.type === "drift") { wi.textContent = "Gradual drift is turned off with drift / speed_drift = 0."; return; }
+  api("/api/whatif", { stem: clip.stem, marker: m.id }).then((r) => {
+    wi.innerHTML = ""; wi.classList.remove("muted");
+    const verb = m.allowed ? "If cut here again" : "If allowed";
+    const segtxt = (s) => `${fmtT(s.start)}–${fmtT(s.end)} (${s.dur.toFixed(1)} s, ${s.motion})`;
+    if (r.added.length || r.removed.length) {
+      wi.append(h("b", {}, verb + ":"));
+      for (const s of r.added) wi.append(h("div", {}, "+ piece ", segtxt(s)));
+      for (const s of r.removed) wi.append(h("div", { class: "muted" }, "− gone: ", segtxt(s)));
+    } else {
+      wi.append(h("b", {}, `${verb}: nothing changes.`));
+      if (r.blocking.length) {
+        wi.append(h("div", {}, "Still cut here by:"));
+        for (const b of r.blocking) wi.append(h("div", {}, "• ", h("span", { class: "plink", onclick: () => selectMarker(clip, b, true) },
+          `${typeName(b.type)} ${fmtT(b.start)}–${fmtT(b.end)}`), b.ratio ? ` (×${b.ratio})` : ""));
+      } else if (!m.allowed) wi.append(h("div", { class: "muted" }, `The piece between neighbouring markers is still shorter than ${S.plan.params.min_len} s.`));
+    }
+  }).catch((e) => (wi.textContent = e.message));
+}
+function infoClip(box, clip) {
+  const nm = short(clip.stem);
+  box.append(h("h3", {}, `${nm.num} · ${nm.time}`));
+  if (!clip.analyzed) { box.append(h("p", { class: "muted" }, "Clip is not analyzed yet.")); return; }
+  const cnt = {};
+  for (const m of clip.markers) cnt[m.type] = (cnt[m.type] || 0) + 1;
+  const e = clip.edits;
+  box.append(h("table", {},
+    h("tr", {}, h("td", {}, "File"), h("td", {}, clip.file)),
+    h("tr", {}, h("td", {}, "Duration"), h("td", {}, `${clip.duration.toFixed(1)} s, ${clip.fps} fps`)),
+    h("tr", {}, h("td", {}, "Markers"), h("td", {}, Object.entries(cnt).map(([t, n]) => `${typeName(t)}: ${n}`).join(", ") || "none")),
+    h("tr", {}, h("td", {}, "Edits"), h("td", {}, `${e.allow.length} markers allowed, ${e.pinned.length} manual pieces, ${e.excluded.length} excluded`))));
+  const list = h("div", {});
+  for (const s of clip.segments) list.append(h("div", {}, h("span", { class: "plink", onclick: () => selectSeg(clip, s, true) }, segLabel(s)),
+    ` ${s.dur.toFixed(1)} s · ${s.motion} · ${s.enabled ? (s.exported ? "exported" : "to export") : s.status === "short" ? "short" : "do not export"}`));
+  box.append(h("div", { style: { margin: "8px 0" } }, h("b", {}, "Pieces"), list));
+  const act = h("div", { class: "actions" },
+    h("button", { onclick: () => { const t = S.stem === clip.stem ? video.currentTime : 0; pinSegment(clip, null, t, Math.min(clip.duration, t + 10)); } }, "+ 10 s piece from current frame"));
+  if (e.allow.length || e.pinned.length || e.excluded.length) act.append(h("button", { onclick: () => resetClip(clip) }, "Reset clip edits"));
+  box.append(act);
+}
+
+// --- player ----------------------------------------------------------------
+async function loadClip(stem, t, play, range) {
+  const clip = byStem(stem);
+  if (!clip) return;
+  $("#noproxy").hidden = !!clip.proxy;
+  if (S.stem !== stem) {
+    S.stem = stem;
+    document.querySelectorAll(".row").forEach((r) => r.classList.toggle("active", r.dataset.stem === stem));
+    document.querySelectorAll(".playhead").forEach((p) => (p.hidden = p.closest(".row").dataset.stem !== stem));
+    $("#nowclip").textContent = `${short(stem).num} · ${clip.file}`;
+    if (!clip.proxy) { video.removeAttribute("src"); video.load(); return; }
+    video.src = `/video/${stem}.mp4`;
+    await new Promise((res) => video.addEventListener("loadedmetadata", res, { once: true }));
+  }
+  if (!clip.proxy) return;
+  video.currentTime = t;
+  S.range = range || null;
+  if (play) video.play().catch(() => {}); else video.pause();
+}
+function updatePlayhead() {
+  if (!S.stem || !S.plan) return;
+  const clip = byStem(S.stem); if (!clip) return;
+  const row = document.querySelector(`.row[data-stem="${S.stem}"] .playhead`);
+  if (row) { row.hidden = false; row.style.left = pc(Math.min(video.currentTime || 0, clip.duration), clip); }
+  $("#nowtime").textContent = `${fmtT(video.currentTime || 0)} / ${fmtT(clip.duration)} s`;
+}
+function tick() {
+  if (S.range && !video.paused && video.currentTime >= S.range.end) {
+    if (S.range.loop) video.currentTime = S.range.start; else { video.pause(); S.range = null; }
+  }
+  updatePlayhead();
+  requestAnimationFrame(tick);
+}
+
+// --- jobs (export / rescan) ------------------------------------------------
+let pollTm = null;
+function setJob(job) {
+  const wasRunning = S.job && S.job.running;
+  S.job = job;
+  const line = $("#jobline");
+  const running = !!(job && job.running);
+  $("#btnExport").disabled = $("#btnScan").disabled = running;
+  if (!job) { line.hidden = true; return; }
+  line.hidden = false;
+  const bar = $("#jobbar");
+  if (job.total > 0) { bar.max = job.total; bar.value = job.done; } else bar.removeAttribute("value");
+  const what = job.kind === "export" ? "Export" : "Analysis";
+  $("#jobtext").textContent = running ? `${what}: ${job.status}` : `${what} ${job.error ? "failed: " + job.error : "finished"} in ${fmtDur(job.elapsed)}. ${job.status}`;
+  $("#jobtext").title = (job.log || []).join("\n");
+  bar.hidden = !running;
+  clearTimeout(pollTm);
+  if (running) pollTm = setTimeout(async () => { try { setJob(await api("/api/job")); } catch (e) { toast(e.message); } }, 1000);
+  else if (wasRunning) api("/api/plan").then(setPayload);
+}
+async function startJob(path, body) {
+  try { setJob(await api(path, body)); } catch (e) { toast(e.message); }
+}
+
+// --- keys ------------------------------------------------------------------
+document.addEventListener("keydown", (ev) => {
+  if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (ev.code === "Space") { ev.preventDefault(); if (video.paused) video.play().catch(() => {}); else video.pause(); }
+  else if (ev.code === "ArrowLeft" || ev.code === "ArrowRight") {
+    ev.preventDefault();
+    video.currentTime = Math.max(0, video.currentTime + (ev.code === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 5 : 1));
+  } else if ((ev.code === "KeyI" || ev.code === "KeyO") && S.sel && S.sel.kind === "seg" && S.sel.stem === S.stem) {
+    const clip = byStem(S.stem), s = clip.segments.find((x) => x.id === S.sel.id); if (!s) return;
+    const t = Math.round(video.currentTime * 100) / 100;
+    if (ev.code === "KeyI") pinSegment(clip, s, t, s.end); else pinSegment(clip, s, s.start, t);
+  }
+});
+
+function render() { resolveSel(); renderHeader(); renderRows(); renderInfo(); }
+
+async function init() {
+  const p = await api("/api/plan");
+  S.plan = p.plan; S.meta = p.meta;
+  buildParams(); renderLegend(); render(); setJob(p.job);
+  $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
+  $("#btnExport").onclick = () => startJob("/api/export", {});
+  $("#btnScan").onclick = () => startJob("/api/scan", {});
+  video.addEventListener("timeupdate", updatePlayhead);
+  requestAnimationFrame(tick);
+}
+init().catch((e) => toast(e.message));

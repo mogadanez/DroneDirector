@@ -1,0 +1,117 @@
+# DroneDirector
+
+Cuts raw drone clips (DJI, HLG) into **separate homogeneous pieces** for stock footage: drops jerks,
+cuts at direction and speed changes, grades to Rec.709 and exports every piece as its own file
+(HEVC 10-bit). Nothing is stitched together: one piece, one file.
+
+Cutting decisions can be reviewed and fixed on the **moderation page**: per-clip timelines with
+markers, a video player, a marker whitelist, draggable piece bounds, params, recompute and export
+right from the page.
+
+![Comparison with shotpilot](docs/compare_shotpilot_min8.png)
+
+## Install (macOS)
+
+```bash
+brew install ffmpeg          # native arm64 (/opt/homebrew) is best: hardware HEVC is ~8x faster than x265
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+```
+
+## Commands
+
+```bash
+./dd scan   ~/Footage/trip     # motion analysis + cutting -> ~/Footage/trip/dronedirector.json, no export
+./dd ui     ~/Footage/trip     # moderation page (http://127.0.0.1:8765)
+./dd export ~/Footage/trip     # export pieces from the plan -> ~/Footage/trip/cuts/
+./dd cut    ~/Footage/trip     # scan + export in one go (--dry-run only shows the cuts)
+```
+
+Cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump 1.8`), export ones with
+`--bitrate 130M --jobs 4 --encoder x265 --force`. `./dd <command> -h` lists all flags.
+
+## The plan: one JSON, both output and input
+
+`<folder>/dronedirector.json` is written by every run and every edit on the page:
+
+```jsonc
+{
+  "params":  { "min_len": 8, "jerk": 0.02, ... },        // detector thresholds
+  "export":  { "out": "cuts", "encoder": "auto", "bitrate": "100M", "jobs": 3 },
+  "summary": { "pieces": 27, "seconds": 504.4, "exported": 27, "markers": 198 },
+  "clips": [{
+    "file": "DJI_..._0454_D.MP4", "duration": 17.5,
+    "edits": {                                            // user edits
+      "allow":    [{ "type": "speed", "start": 11.44, "end": 12.65 }],  // whitelisted markers
+      "pinned":   [{ "start": 8.1, "end": 17.48 }],                      // manual bounds
+      "excluded": [{ "start": 3.7, "end": 16.9 }]                        // do not export
+    },
+    "markers":  [{ "type": "speed", "start": 11.44, "end": 12.65, "value": 2.88, "threshold": 1.6, "allowed": true, ... }],
+    "segments": [{ "start": 8.1, "end": 17.48, "status": "ok", "kind": "pinned", "enabled": true,
+                   "name": "DJI_..._0454_01", "exported": false, "motion": "left+pull-out", ... }]
+  }]
+}
+```
+
+The next run (`scan`, `ui`, `export`, `cut`) takes params and edits from the plan and recomputes
+markers and pieces. Command-line flags override the plan's params; `--reset` starts from scratch;
+`--plan other.json` uses another plan.
+
+- **An allowed marker** does not cut, and only that marker changes: all other thresholds stay the
+  same. The allowance is tied to the place and the detector type, so it survives recomputing with
+  other params.
+- **Manual bounds** (dragged edge, typed time, "Take it anyway", "+ piece") are used as they are
+  and replace the auto piece at that spot.
+- **Do not export** turns an auto piece off; on export its file is deleted from `cuts/`.
+
+## Moderation page
+
+- Top: cutting params (changed ones are highlighted; Enter or leaving the field recomputes),
+  export settings, "Export N pieces" and "Rescan folder" (new clips) buttons, progress.
+- Left: one row per clip with ▶, a timeline with the speed curve, detector markers (jerk, motion
+  change, speed jump, tracking lost, length split) and pieces (to export, manual, short, do not
+  export, ✓ exported). Clicking an empty spot seeks the player.
+- Right: the player (light 960×540 proxies from `.dronedirector/proxy`) and everything about the
+  selection:
+  - **marker**: time, value and threshold, the params behind it, *what would change if it were
+    allowed* (or which markers still cut here), an "Allow marker" button;
+  - **piece**: bounds (field, "← from player", I / O keys, dragging edges with the edge frame
+    shown in the player), length, motion, file and preview after export, "Do not export" /
+    "Back to auto bounds".
+- Keys: Space play/pause, ← → ±1 s (Shift ±5 s), I / O set piece start / end.
+
+## How it cuts
+
+OpenCV optical flow (960×540) gives per-frame camera shift, rotation and scale; from that, the
+speed at which the frame edges move. Detectors:
+
+| Marker | Fires when | Params |
+|---|---|---|
+| Jerk | fast oscillation on top of smooth motion exceeds a threshold (absolute, a share of speed, or a spike over the 5 s background) | `jerk`, `jerk_rel`, `spike`, `spike_min` |
+| Motion change | the smoothed velocity changes by more than a threshold within 1 s | `change`, `change_rel` |
+| Speed jump | speed changes by more than `speed_jump` times within 2 s (except acceleration/braking at the recording edges) | `speed_jump`, `speed_eps`, `speed_edge` |
+| Tracking lost | nothing to track for over 0.5 s (water, sky) | — |
+| Length split | a piece longer than `max_len` is split into equal parts | `max_len` |
+
+Good stretches between markers, with a `trim` margin, become pieces; those shorter than `min_len`
+are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is off by default.
+
+## Color and encoding
+
+- HLG (BT.2100) → scene linear → BT.2020→709 with gamut compression → exposure and white balance
+  from 6 frames of the piece (gentle, ±0.5 stop) → soft highlight shoulder → Rec.709, all baked
+  into a per-piece 3D LUT.
+- HEVC Main10, Rec.709 tags, `creation_time` = shooting time + piece start, no audio and no DJI
+  metadata.
+- Native arm64 ffmpeg from `/opt/homebrew` encodes with hardware HEVC (VideoToolbox, 100 Mbit/s),
+  ≈ 1.3 min of work per minute of video with 3 jobs. Otherwise x265 CRF 16 (≈ 10 min per minute):
+  macOS gives no hardware HEVC to an x86 build running under Rosetta.
+
+## Where things live
+
+```
+<folder>/dronedirector.json        the plan
+<folder>/.dronedirector/cache/     per-frame camera motion (npz)
+<folder>/.dronedirector/proxy/     player proxies for the page
+<folder>/.dronedirector/luts/      LUT of every exported piece
+<folder>/cuts/                     <clip>_NN.mp4, segments.csv, _preview/
+```

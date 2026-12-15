@@ -1,0 +1,159 @@
+"""Long-running jobs: analysis + proxies, export. Shared by the CLI and the page."""
+import sys
+import threading
+import time
+import traceback
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
+from . import analyze, export, ffbin
+
+
+def fmt(sec):
+    m, s = divmod(int(sec), 60)
+    return f"{m}:{s:02d}"
+
+
+class Job:
+    def __init__(self, kind, echo=False):
+        self.kind, self.echo = kind, echo
+        self.running, self.error = True, None
+        self.done, self.total, self.unit = 0.0, 0.0, ""
+        self.status, self.log = "", []
+        self.started, self.finished = time.time(), None
+        self._lock = threading.Lock()
+
+    def say(self, msg, status=True):
+        with self._lock:
+            self.log.append(msg)
+            del self.log[:-300]
+            if status:
+                self.status = msg
+        if self.echo:
+            print(msg, flush=True)
+
+    def state(self):
+        with self._lock:
+            return dict(kind=self.kind, running=self.running, error=self.error, done=self.done,
+                        total=self.total, unit=self.unit, status=self.status, log=self.log[-80:],
+                        elapsed=round((self.finished or time.time()) - self.started, 1))
+
+    def run(self, fn, *args, background=True):
+        def body():
+            try:
+                fn(self, *args)
+            except Exception as e:  # noqa: BLE001
+                self.error = str(e)
+                self.say(f"ERROR: {e}")
+                traceback.print_exc(file=sys.stderr)
+            finally:
+                self.running, self.finished = False, time.time()
+        if background:
+            threading.Thread(target=body, daemon=True).start()
+        else:
+            body()
+        return self
+
+
+def scan(job, project, proxies=True, force=False):
+    """Motion analysis of new clips and player proxies, then recompute the plan."""
+    clips = project.clips()
+    todo = [c for c in clips if force or not project.cache_file(c).exists()]
+    ptodo = [c for c in clips if proxies and not project.proxy_file(c).exists()]
+    job.total, job.unit = len(todo) + len(ptodo), "clips"
+    job.say(f"motion analysis: {len(clips)} clips, {len(todo)} new; player proxies: {len(ptodo)}")
+
+    def one_analysis(c):
+        sec = analyze.analyze(c, project.cache_file(c), force=force)
+        return f"  analyzed {c.name}: {sec:.0f} s"
+
+    def one_proxy(c):
+        t0 = time.time()
+        export.make_proxy(c, project.proxy_file(c), project.ws / "luts")
+        return f"  proxy {c.name}: {time.time() - t0:.0f} s"
+
+    with ThreadPoolExecutor(4) as ex:
+        futs = [ex.submit(one_analysis, c) for c in todo] + [ex.submit(one_proxy, c) for c in ptodo]
+        for f in as_completed(futs):
+            job.done += 1
+            try:
+                job.say(f.result())
+            except Exception as e:  # noqa: BLE001
+                job.say(f"  ERROR: {e}")
+    plan = project.compute()
+    s = plan["summary"]
+    job.say(f"cutting: {s['pieces']} pieces, {s['seconds']:.0f} s of video, {s['markers']} markers")
+
+
+def export_all(job, project, force=False):
+    """Export every enabled piece of the plan (ones already done with the same bounds are skipped)."""
+    plan = project.compute()
+    ex = dict(plan["export"])
+    out = project.out
+    tasks = []
+    for c in plan["clips"]:
+        src = project.folder / c["file"]
+        for s in c["segments"]:
+            if s["enabled"]:
+                tasks.append((src, s, s["name"]))
+    out.mkdir(parents=True, exist_ok=True)
+    csv_path = out / "segments.csv"
+    rows = export.read_csv(csv_path)
+
+    # pieces of these clips that are no longer in the plan (thresholds/edits changed): delete
+    wanted = {name for _, _, name in tasks}
+    stale = []
+    for c in plan["clips"]:
+        base = c["stem"].removesuffix("_D")
+        stale += [f for f in out.glob(f"{base}_[0-9][0-9].mp4") if f.stem not in wanted]
+    for f in stale:
+        f.unlink()
+        (out / "_preview" / f"{f.stem}.jpg").unlink(missing_ok=True)
+        rows.pop(f.name, None)
+    if stale:
+        export.write_csv(csv_path, rows)
+        job.say(f"  removed stale pieces: {', '.join(f.name for f in stale)}")
+
+    def same(name, seg):
+        r = rows.get(f"{name}.mp4")
+        return (r is not None and (out / f"{name}.mp4").exists()
+                and abs(float(r["start"]) - seg["start"]) < 0.05
+                and abs(float(r["end"]) - seg["end"]) < 0.05)
+
+    if not force:
+        skipped = [t for t in tasks if same(t[2], t[1])]
+        tasks = [t for t in tasks if not same(t[2], t[1])]
+        if skipped:
+            job.say(f"  already done, skipping: {len(skipped)}")
+    left = sum(t[1]["dur"] for t in tasks)
+    enc = export.choose_encoder(ex["encoder"])
+    speed = 1.3 if enc == "vt" else 10    # minutes of work per minute of video
+    what = f"hardware HEVC {ex['bitrate']}" if enc == "vt" else f"x265 CRF {ex['crf']}"
+    job.total, job.unit = round(left, 1), "s of video"
+    job.say(f"exporting to {out}: {len(tasks)} pieces, {left:.0f} s of video, {what} "
+            f"(≈ {fmt(left * speed)})  [{ffbin.FFMPEG}]")
+    lock = threading.Lock()
+    t0, errors = time.time(), 0
+    with ThreadPoolExecutor(int(ex["jobs"])) as pool:
+        futs = {pool.submit(export.export_one, src, seg, name, out, project.ws / "luts",
+                            enc, ex["crf"], ex["bitrate"]): (name, seg)
+                for src, seg, name in tasks}
+        for f in as_completed(futs):
+            name, seg = futs[f]
+            try:
+                row = f.result()
+            except Exception as e:  # noqa: BLE001
+                errors += 1
+                job.say(f"  ERROR {name}: {e}")
+                continue
+            with lock:
+                rows[row["file"]] = row
+                export.write_csv(csv_path, rows)
+            job.done += seg["dur"]
+            el = time.time() - t0
+            eta = el / job.done * (left - job.done) if job.done else 0
+            job.say(f"  done {name} ({seg['dur']:.0f} s, {seg['motion']})  "
+                    f"[{job.done:.0f}/{left:.0f} s, elapsed {fmt(el)}, left ≈ {fmt(eta)}]")
+    project.compute()
+    job.say(f"Done: {len(tasks) - errors} pieces in {out}" + (f", errors: {errors}" if errors else ""))
+    if errors:
+        job.error = f"errors: {errors}"
