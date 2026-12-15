@@ -1,27 +1,31 @@
-"""Export of pieces: HLG -> Rec.709 with auto correction, H.264 8-bit or HEVC 10-bit
-(hardware VideoToolbox with a native ffmpeg, otherwise x264 / x265 if the ffmpeg has them),
-and player proxies.
+"""Export of pieces, colour untouched: the source's colour (HLG / BT.2020 for DJI HLG footage)
+and its tags stay as they are, in the source's codec and bit depth (codec "source", default) or
+H.264 8-bit / HEVC 10-bit (hardware VideoToolbox with a native ffmpeg, otherwise x264 / x265 if
+the ffmpeg has them). Container metadata (camera model, shooting time + piece start) is kept.
+Grading to Rec.709 is not done here (coming later): every grade is a matter of taste.
+
+Player proxies and piece previews are converted to Rec.709 for display only (grade.py).
 """
 import csv
-import json
 import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import numpy as np
-
 from . import ffbin, grade
 from .ffbin import FFMPEG, FFPROBE
 
-CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "bitrate", "grade", "exposure_stops"]
-CODECS = {"h264": "H.264 8-bit", "hevc": "HEVC 10-bit"}
+CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "format", "color", "bitrate"]
+CODECS = {"source": "Same as source", "h264": "H.264 8-bit", "hevc": "HEVC 10-bit"}
 SW_ENCODER = {"h264": "libx264", "hevc": "libx265"}
+COLOR_KEYS = ("color_primaries", "color_transfer", "color_space", "color_range")
+TRANSFER_NAMES = {"arib-std-b67": "HLG", "smpte2084": "PQ", "bt709": "Rec.709"}
 
 
 # bitrate "source": source video bitrate x factor. H.264 needs ~1.5-2x the bits of HEVC for the same
 # quality, and a re-encode needs some headroom even in the same codec.
-SOURCE_FACTOR = {"h264": 1.7, "hevc": 1.2}
+SAME_CODEC_FACTOR = 1.2
+TO_H264_FACTOR = 1.7
 BITRATE_MIN, BITRATE_MAX = 20, 200            # Mbit/s (H.264 High level 5.2 allows 240)
 BITRATE_RE = re.compile(r"^\d+(\.\d+)?[kKmM]?$")
 
@@ -42,24 +46,69 @@ def source_bitrate(src):
     return None
 
 
-def resolve_bitrate(src, codec, setting):
+def source_video(src):
+    """Codec, bit depth and colour tags of the source's first video stream."""
+    out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-of", "default=nw=1",
+                          "-show_entries", "stream=codec_name,pix_fmt," + ",".join(COLOR_KEYS),
+                          str(src)], capture_output=True, text=True).stdout
+    v = dict(l.split("=", 1) for l in out.strip().splitlines() if "=" in l)
+    v = {k: x for k, x in v.items() if x and x != "unknown"}
+    v["bits"] = 10 if "10" in v.get("pix_fmt", "") else 8
+    return v
+
+
+def target(codec, src_v):
+    """(codec, bits) actually written for the setting h264|hevc|source and the source stream."""
+    if codec == "source":
+        c = "hevc" if src_v.get("codec_name") == "hevc" else "h264"
+        return c, (src_v["bits"] if c == "hevc" else 8)
+    return codec, (10 if codec == "hevc" else 8)
+
+
+def color_label(src_v):
+    t = src_v.get("color_transfer")
+    return TRANSFER_NAMES.get(t, t or "untagged") + (" BT.2020" if src_v.get("color_primaries") == "bt2020" else "")
+
+
+def resolve_bitrate(src, codec, setting, src_codec=None):
     """The -b:v value for the hardware encoder: a fixed one as is, 'source' from the source file."""
     if setting != "source":
         return str(setting)
     b = source_bitrate(src)
     if not b:
         return "100M"
-    mbit = round(b / 1e6 * SOURCE_FACTOR[codec])
+    factor = SAME_CODEC_FACTOR if codec == (src_codec or codec) else \
+        (TO_H264_FACTOR if codec == "h264" else 1.0)
+    mbit = round(b / 1e6 * factor)
     return f"{min(BITRATE_MAX, max(BITRATE_MIN, mbit))}M"
 
 
 def row_matches(row, seg, codec, out):
-    """Whether an exported row is this piece: same bounds and codec, file present.
+    """Whether an exported row is this piece: same bounds and codec setting, file present.
     Rows written before the codec column existed were HEVC."""
     return bool(row and (out / row["file"]).exists()
                 and (row.get("codec") or "hevc") == codec
                 and abs(float(row["start"]) - seg["start"]) < 0.05
                 and abs(float(row["end"]) - seg["end"]) < 0.05)
+
+
+def camera_tags(src):
+    """-metadata options with the camera make / model as QuickTime keys. DJI writes the model only
+    as the 'encoder' tag, which ffmpeg always replaces with its own name."""
+    out = subprocess.run([FFPROBE, "-v", "error", "-of", "default=nw=1", "-show_entries",
+                          "format_tags=encoder,com.apple.quicktime.make,com.apple.quicktime.model",
+                          str(src)], capture_output=True, text=True).stdout
+    t = {k.removeprefix("TAG:"): v for k, v in (l.split("=", 1) for l in out.strip().splitlines() if "=" in l)}
+    make, model = t.get("com.apple.quicktime.make"), t.get("com.apple.quicktime.model")
+    enc = t.get("encoder", "")
+    if not model and enc.startswith("DJI"):
+        make, model = "DJI", enc
+    res = []
+    if make:
+        res += ["-metadata", f"com.apple.quicktime.make={make}"]
+    if model:
+        res += ["-metadata", f"com.apple.quicktime.model={model}"]
+    return res
 
 
 def creation_time(src):
@@ -73,6 +122,7 @@ def creation_time(src):
 
 
 def to709_filter(cube, size="", fmt="p010le"):
+    """HLG -> Rec.709 through a LUT: for display only (player proxies, previews)."""
     sc = f"scale={size}:" if size else "scale="
     return (f"{sc}in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,"
             f"lut3d=file='{cube}':interp=tetrahedral,"
@@ -84,31 +134,69 @@ COLOR_TAGS = ["-color_primaries", "bt709", "-color_trc", "bt709",
               "-colorspace", "bt709", "-color_range", "tv"]
 
 
-def encode_args(codec, encoder, crf, bitrate):
-    """(pixel format after the LUT, encoder args) for codec h264|hevc and encoder vt|sw."""
+def source_color_tags(src_v):
+    """ffmpeg output options that carry the source's colour tags over unchanged."""
+    m = dict(color_primaries="-color_primaries", color_transfer="-color_trc",
+             color_space="-colorspace", color_range="-color_range")
+    out = []
+    for k, opt in m.items():
+        if src_v.get(k):
+            out += [opt, src_v[k]]
+    return out
+
+
+def encode_args(codec, bits, encoder, crf, bitrate, src_v):
+    """(pixel format, encoder args) for codec h264|hevc, bit depth and encoder vt|sw."""
     if codec == "h264":
         if encoder == "vt":
             return "nv12", ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate]
         return "yuv420p", ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-profile:v", "high"]
     if encoder == "vt":
-        return "p010le", ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-b:v", bitrate, "-tag:v", "hvc1"]
-    return "yuv420p10le", ["-c:v", "libx265", "-preset", "fast", "-crf", str(crf), "-tag:v", "hvc1",
-                           "-x265-params", "log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709"]
+        if bits == 10:
+            return "p010le", ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-b:v", bitrate,
+                              "-tag:v", "hvc1"]
+        return "nv12", ["-c:v", "hevc_videotoolbox", "-profile:v", "main", "-b:v", bitrate, "-tag:v", "hvc1"]
+    vui = ":".join(f"{x}={src_v[k]}" for x, k in (("colorprim", "color_primaries"),
+                                                  ("transfer", "color_transfer"),
+                                                  ("colormatrix", "color_space")) if src_v.get(k))
+    return ("yuv420p10le" if bits == 10 else "yuv420p"), [
+        "-c:v", "libx265", "-preset", "fast", "-crf", str(crf), "-tag:v", "hvc1",
+        "-x265-params", "log-level=error" + (f":{vui}" if vui else "")]
 
 
-def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M", codec="hevc"):
+def write_preview(dst, name, out, luts, src_v, dur):
+    """Three frames of the finished piece side by side (HLG shown as Rec.709)."""
+    prev = out / "_preview" / f"{name}.jpg"
+    prev.parent.mkdir(exist_ok=True)
+    inputs = []
+    for t in (0.2, dur / 2, dur - 0.4):
+        inputs += ["-ss", f"{t:.2f}", "-i", str(dst)]
+    if src_v.get("color_transfer") == "arib-std-b67":
+        cube = proxy_cube(luts)
+        conv = [f"[{i}:v]" + to709_filter(cube, size="640:-2", fmt="yuv420p") + f"[{c}]"
+                for i, c in enumerate("abc")]
+    else:
+        conv = [f"[{i}:v]scale=640:-2[{c}]" for i, c in enumerate("abc")]
+    subprocess.run([FFMPEG, "-v", "error", "-y", *inputs, "-filter_complex",
+                    ";".join(conv) + ";[a][b][c]hstack=3", "-frames:v", "1", "-q:v", "3", str(prev)],
+                   check=True)
+
+
+def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="source", codec="source"):
+    """One piece, colour as in the source. Returns its segments.csv row."""
     dst = out / f"{name}.mp4"
-    times = np.linspace(seg["start"] + 0.3, seg["end"] - 0.3, 6)
-    g, info = grade.auto_grade(grade.sample_frames(src, times))
-    luts.mkdir(parents=True, exist_ok=True)
-    cube = luts / f"{name}.cube"
-    grade.write_cube(cube, g)
-    bitrate = resolve_bitrate(src, codec, bitrate) if encoder == "vt" else ""
-    fmt, enc_args = encode_args(codec, encoder, crf, bitrate)
-    vf = to709_filter(cube, fmt=fmt)
+    src_v = source_video(src)
+    tcodec, bits = target(codec, src_v)
+    bitrate = resolve_bitrate(src, tcodec, bitrate, src_v.get("codec_name")) if encoder == "vt" else ""
+    fmt, enc_args = encode_args(tcodec, bits, encoder, crf, bitrate, src_v)
     cmd = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox",
            "-ss", f"{seg['start']:.3f}", "-i", str(src),
-           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", vf, *enc_args, *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart"]
+           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", f"format={fmt}",
+           *enc_args, *source_color_tags(src_v), "-an",
+           # container and stream tags, camera make / model; the DJI data tracks (djmd / dbgi)
+           # are not carried: ffmpeg cannot write them to mp4
+           "-map_metadata", "0", "-map_metadata:s:v", "0:s:v", *camera_tags(src),
+           "-movflags", "+faststart+use_metadata_tags"]
     ct = creation_time(src)
     if ct:
         cmd += ["-metadata", "creation_time="
@@ -116,30 +204,30 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M", 
     tmp = dst.with_suffix(".tmp.mp4")          # a stopped export leaves no half-written piece
     subprocess.run(cmd + [str(tmp)], check=True)
     tmp.replace(dst)
-    # preview: three frames from the finished file
-    prev = out / "_preview" / f"{name}.jpg"
-    prev.parent.mkdir(exist_ok=True)
-    d = seg["end"] - seg["start"]
-    inputs = []
-    for t in (0.2, d / 2, d - 0.4):
-        inputs += ["-ss", f"{t:.2f}", "-i", str(dst)]
-    subprocess.run([FFMPEG, "-v", "error", "-y", *inputs, "-filter_complex",
-                    "[0:v]scale=640:-2[a];[1:v]scale=640:-2[b];[2:v]scale=640:-2[c];[a][b][c]hstack=3",
-                    "-frames:v", "1", "-q:v", "3", str(prev)], check=True)
+    write_preview(dst, name, out, luts, src_v, seg["end"] - seg["start"])
     return dict(file=dst.name, source=Path(src).name, start=seg["start"], end=seg["end"],
-                dur=seg["dur"], motion=seg["motion"], codec=codec, bitrate=bitrate or f"crf {crf}", grade=json.dumps(g.to_dict()),
-                exposure_stops=round(info["stops"], 2))
+                dur=seg["dur"], motion=seg["motion"], codec=codec,
+                format=f"{CODECS[tcodec].split()[0]} {bits}-bit", color=color_label(src_v),
+                bitrate=bitrate or f"crf {crf}")
 
 
-def make_proxy(src, dst, luts):
-    """960x540 H.264 with the base grade and frequent keyframes (fast seeking)."""
+def proxy_cube(luts):
     cube = luts / "_proxy.cube"
     if not cube.exists():
         luts.mkdir(parents=True, exist_ok=True)
         grade.write_cube(cube, grade.Grade(), size=33)
+    return cube
+
+
+def make_proxy(src, dst, luts):
+    """960x540 H.264 shown as Rec.709, frequent keyframes (fast seeking). Display only:
+    HLG goes through the display LUT, anything else is only scaled."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".tmp.mp4")
-    vf = to709_filter(cube, size="960:540", fmt="yuv420p")
+    if source_video(src).get("color_transfer") == "arib-std-b67":
+        vf = to709_filter(proxy_cube(luts), size="960:540", fmt="yuv420p")
+    else:
+        vf = "scale=960:540,format=yuv420p"
     base = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(src),
             "-map", "0:v:0", "-vf", vf]
     tail = ["-g", "15", *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart", str(tmp)]
@@ -152,7 +240,8 @@ def make_proxy(src, dst, luts):
 
 
 def choose_encoder(enc, codec="hevc"):
-    """'vt' (hardware) or 'sw' (x264 / x265) for encoder auto|vt|sw ('x265' = old name of sw)."""
+    """'vt' (hardware) or 'sw' (x264 / x265) for encoder auto|vt|sw ('x265' = old name of sw)
+    and the codec actually written (h264|hevc)."""
     enc = "sw" if enc == "x265" else enc
     if enc == "auto":
         enc = "vt" if ffbin.has_vt(codec) else "sw"
@@ -168,11 +257,12 @@ def read_csv(path):
     if not path.exists():
         return {}
     with open(path) as f:
-        return {r["file"]: r for r in csv.DictReader(f)}
+        # rows of the old graded export are dropped: those pieces are exported again
+        return {r["file"]: r for r in csv.DictReader(f) if not r.get("grade")}
 
 
 def write_csv(path, rows):
     with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=CSV_FIELDS)
+        w = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
         w.writeheader()
         w.writerows(sorted(rows.values(), key=lambda r: r["file"]))

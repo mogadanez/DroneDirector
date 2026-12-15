@@ -3,8 +3,8 @@
 [![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U7U7CK6R1)
 
 Cuts raw drone clips (DJI, HLG) into **separate homogeneous pieces** for stock footage: drops jerks,
-cuts at direction and speed changes, grades to Rec.709 and exports every piece as its own file
-(H.264 or HEVC 10-bit). Nothing is stitched together: one piece, one file.
+cuts at direction and speed changes and exports every piece as its own file, colour untouched and
+in the source's format (or H.264 / HEVC 10-bit). Nothing is stitched together: one piece, one file.
 
 Cutting decisions can be reviewed and fixed on the **moderation page**: per-clip timelines with
 markers, a video player, a marker whitelist, draggable piece bounds, params, recompute and export
@@ -14,9 +14,21 @@ right from the page.
 
 ## Mac app (Apple Silicon)
 
+**[Download the latest release](https://github.com/mogadanez/DroneDirector/releases/latest)** (dmg:
+open it and drag DroneDirector to Applications).
+
+Requirements:
+
+- a Mac with Apple Silicon (M1 or newer), macOS 12 Monterey or newer; no Intel build;
+- footage from a drone that records **HLG**: made and tested with the DJI Air 3S (HEVC 10-bit HLG).
+  Other DJI drones should work. Clips in Normal (Rec.709) or D-Log M are cut and exported too, colour
+  untouched, as in HLG;
+- disk space: the analysis and the player proxies live in a hidden `.dronedirector` folder next to the
+  clips (about 5 % of the footage size); exported pieces go to `cuts/`.
+
 `DroneDirector.app` has everything inside: Python, the page in a native window and its own ffmpeg.
 Open it, pick a folder with clips (recent folders are listed on the start screen), review, export.
-Logs: `~/Library/Logs/DroneDirector/dronedirector.log`.
+It tells you when a new version is out. Logs: `~/Library/Logs/DroneDirector/dronedirector.log`.
 
 Build it yourself:
 
@@ -57,7 +69,8 @@ Usage statistics (Google Analytics 4), error reports and feedback (Sentry) and c
 are compiled in only when their keys exist: repository secrets `DD_GA_ID`, `DD_GA_SECRET`,
 `DD_SENTRY_DSN`, `DD_UPLOAD_URL`, `DD_UPLOAD_KEY` (or the same environment variables for a local build
 or `dd ui`). A build without them sends nothing and hides the options. What is collected:
-[PRIVACY.md](PRIVACY.md).
+[PRIVACY.md](PRIVACY.md). The only request made by default is a daily new-version check against
+the GitHub releases API (no data sent; off in ⚙).
 
 ffmpeg inside the app is LGPL 2.1+, unmodified; its license and build flags are in
 `DroneDirector.app/Contents/Resources/licenses/`.
@@ -92,7 +105,7 @@ Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump
 ```jsonc
 {
   "params":  { "min_len": 8, "jerk": 0.02, ... },        // detector thresholds
-  "export":  { "out": "cuts", "codec": "h264", "encoder": "auto", "bitrate": "source", "jobs": 3 },
+  "export":  { "out": "cuts", "codec": "source", "encoder": "auto", "bitrate": "source", "jobs": 3 },
   "summary": { "pieces": 27, "seconds": 504.4, "exported": 27, "markers": 198 },
   "clips": [{
     "file": "DJI_..._0454_D.MP4", "duration": 17.5,
@@ -153,20 +166,25 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 
 ## Color and encoding
 
-- HLG (BT.2100) → scene linear → BT.2020→709 with gamut compression → exposure and white balance
-  from 6 frames of the piece (gentle, ±0.5 stop) → soft highlight shoulder → Rec.709, all baked
-  into a per-piece 3D LUT.
-- `codec`: **H.264** High 8-bit (default: what most stock sites, Amazing Aerial included, ask for)
-  or **HEVC** Main10 (smaller files, more grading room). Rec.709 tags, `creation_time` = shooting
-  time + piece start, no audio and no DJI metadata.
-- `bitrate: source` (default) takes the source clip's bitrate ×1.7 for H.264 or ×1.2 for HEVC,
-  within 20–200 Mbit/s (a 75 Mbit/s Air 3S clip → ≈ 128M H.264); a fixed value like `100M` is used
-  as is. The value used is written to `segments.csv`.
+- **Colour is never changed.** Pieces keep the source's colour and its tags: DJI HLG footage stays
+  HLG / BT.2020, ready for your own grade. Grading to Rec.709 is coming later (every grade is a matter
+  of taste). The page's player and the previews convert HLG to Rec.709 for viewing only.
+- `codec`: **source** (default) keeps the source's codec and bit depth (HEVC Main10 for DJI HLG);
+  **H.264** High 8-bit when a stock site asks for H.264 (8 bits leave less room to grade HLG);
+  **HEVC** Main10. Each piece keeps the camera make and model (QuickTime tags) and `creation_time` =
+  shooting time + piece start; no audio. DJI's per-frame data tracks (`djmd`, `dbgi`) are not carried:
+  ffmpeg cannot write them to mp4.
+- Quality: a re-encode, not a lossless cut (DJI puts a keyframe every second, so a stream copy could not
+  cut where the piece starts). HEVC 10-bit at `source` bitrate measures PSNR ≈ 45 dB, SSIM ≈ 0.99 against
+  the source: no visible difference.
+- `bitrate: source` (default) takes the source clip's bitrate ×1.2 in the same codec or ×1.7 from HEVC
+  to H.264, within 20–200 Mbit/s (a 75 Mbit/s Air 3S clip → ≈ 90M HEVC, ≈ 128M H.264); a fixed value
+  like `100M` is used as is. The value used is written to `segments.csv`.
 - Encoding is hardware (VideoToolbox): ≈ 1.3 min of work per minute of video with 3 jobs.
   `encoder: sw` uses x264 / x265 (CRF 16) when the ffmpeg has them (Homebrew's does, the app's
   LGPL build does not). macOS gives no hardware encoder to an x86 ffmpeg under Rosetta.
-- A piece counts as exported when a file with the same bounds and codec is in `cuts/`; changing
-  the codec re-exports everything.
+- A piece counts as exported when a file with the same bounds and codec setting is in `cuts/`;
+  changing the codec re-exports everything, and so do pieces from the old graded export.
 
 ## Where things live
 
@@ -174,10 +192,14 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 <folder>/dronedirector.json        the plan
 <folder>/.dronedirector/cache/     per-frame camera motion (npz)
 <folder>/.dronedirector/proxy/     player proxies for the page
-<folder>/.dronedirector/luts/      LUT of every exported piece
+<folder>/.dronedirector/luts/      display LUT for the player and previews
 <folder>/cuts/                     <clip>_NN.mp4, segments.csv, _preview/
-~/Library/Application Support/DroneDirector/   recent folders, settings (data-sharing choices), outbox
+~/Library/Application Support/DroneDirector/   recent folders, settings (data-sharing choices), outbox, update check
 ~/Library/Logs/DroneDirector/                  app log
 ```
+
+## License
+
+[MIT](LICENSE). The app bundles an LGPL build of [FFmpeg](https://ffmpeg.org).
 
 <sub>Powered by [Pack4Back](https://pack4back.com).</sub>

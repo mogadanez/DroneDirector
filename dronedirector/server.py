@@ -9,7 +9,7 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import export, ffbin, jobs, recent, segment, telemetry
+from . import export, ffbin, jobs, recent, segment, telemetry, updates
 from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -49,7 +49,7 @@ class App:
         pr = self.project
         return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
                     meta=self.meta(), job=self.job.state() if self.job else None,
-                    telemetry=telemetry.state())
+                    telemetry=telemetry.state(), update=updates.state())
 
     def busy(self):
         return bool(self.job and self.job.running)
@@ -191,12 +191,14 @@ def make_handler(app):
             try:
                 if p == "/":
                     return self.file(WEB / "index.html")
-                if p in ("/app.js", "/style.css", "/help.html"):
+                if p in ("/app.js", "/style.css", "/help.html", "/kofi.svg"):
                     return self.file(WEB / p[1:])
                 if p == "/api/plan":
                     return self.send(200, app.payload())
                 if p == "/api/job":
                     return self.send(200, app.job.state() if app.job else None)
+                if p == "/api/update":
+                    return self.send(200, updates.state())
                 if p == "/api/telemetry/sample":    # what exactly would be sent
                     pr = app.project
                     return self.send(200, dict(
@@ -232,8 +234,11 @@ def make_handler(app):
                     return self.send(200, dict(recent=recent.load()))
                 if p == "/api/plan":          # params and edits -> recompute and write the JSON
                     return self.send(200, app.payload(app.apply(data)))
-                if p == "/api/telemetry":     # consent from the start screen
-                    return self.send(200, telemetry.set_consent(data.get("usage"), data.get("data")))
+                if p == "/api/telemetry":     # consent from the start screen / settings
+                    st = telemetry.set_consent(data.get("usage"), data.get("data"), data.get("updates"))
+                    if data.get("updates"):
+                        threading.Thread(target=updates.check, args=(True,), daemon=True).start()
+                    return self.send(200, st)
                 if p == "/api/feedback":
                     eid = telemetry.feedback(data.get("text", ""), data.get("email", ""),
                                              bool(data.get("log", True)), log_file())
@@ -285,6 +290,7 @@ def make_server(app, port=8765):
 def serve(project, port=8765, open_browser=True):
     app = App(project)
     telemetry.start(gui=False)
+    updates.start()
     if project:
         project.compute()
         app.autoscan()

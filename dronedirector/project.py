@@ -4,7 +4,7 @@
                                     groups this folder's cutting-data uploads, see telemetry.py)
 <folder>/.dronedirector/cache/      camera motion (npz)
 <folder>/.dronedirector/proxy/      light copies for the page player
-<folder>/.dronedirector/luts/       LUTs of exported pieces
+<folder>/.dronedirector/luts/       display LUT of the player proxies and previews
 <folder>/cuts/                      export: <clip>_NN.mp4, segments.csv, _preview/
 
 User edits per clip (clips[].edits):
@@ -12,7 +12,6 @@ User edits per clip (clips[].edits):
   pinned   [{start, end}]        manual pieces (moved bounds / added), used as they are
   excluded [{start, end}]        auto pieces not to export
 """
-import csv
 import json
 import threading
 import uuid
@@ -20,12 +19,12 @@ from datetime import datetime
 from pathlib import Path
 
 from . import segment
-from .export import row_matches, valid_bitrate
+from .export import read_csv, row_matches, valid_bitrate
 
 VIDEO_EXT = {".mp4", ".mov"}
 PLAN_NAME = "dronedirector.json"
 VERSION = 1
-EXPORT_DEFAULTS = dict(out="cuts", codec="h264", encoder="auto", bitrate="source", crf=16, jobs=3)
+EXPORT_DEFAULTS = dict(out="cuts", codec="source", encoder="auto", bitrate="source", crf=16, jobs=3)
 
 
 def empty_edits():
@@ -160,11 +159,7 @@ class Project:
                     curve=[round(float(x), 4) for x in sg["speed"][::max(1, int(fps / 5))]])
 
     def exported_rows(self):
-        f = self.out / "segments.csv"
-        if not f.exists():
-            return {}
-        with open(f) as fh:
-            return {r["file"]: r for r in csv.DictReader(fh)}
+        return read_csv(self.out / "segments.csv")
 
     def compute(self, save=True):
         with self.lock:

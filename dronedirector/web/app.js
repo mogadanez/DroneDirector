@@ -44,6 +44,7 @@ async function api(path, body) {
 function setPayload(p) {
   S.plan = p.plan; S.meta = p.meta;
   if (p.telemetry) S.tele = p.telemetry;
+  if (p.update) { S.update = p.update; renderUpdate(); }
   if ("job" in p) setJob(p.job);
   render();
 }
@@ -574,7 +575,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=10")).text();
+    box.innerHTML = await (await fetch("/help.html?v=11")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -646,7 +647,21 @@ function renderShare() {
   $("#privacyLink").href = t.privacy;
   $("#btnFeedback2").hidden = !a.feedback;
   $("#btnFeedback3").hidden = !a.feedback;
-  $("#btnSettings").hidden = !(a.usage || a.data || a.feedback);
+  $("#optUpdates").checked = t.updates;
+}
+function renderUpdate() {
+  const u = S.update;
+  for (const id of ["#updateLink", "#updateLink2"]) {
+    const a = $(id);
+    a.hidden = !(u && u.newer);
+    if (u && u.newer) { a.href = u.url; a.textContent = `New version ${u.latest} ↗`; a.title = `You have ${u.current}. Download ${u.latest}`; }
+  }
+}
+async function pollUpdate() {        // the check runs in the background when the app starts
+  for (const wait of [3000, 15000]) {
+    await new Promise((r) => setTimeout(r, wait));
+    try { S.update = await api("/api/update"); renderUpdate(); if (S.update.latest) return; } catch (e) { return; }
+  }
 }
 function openSettings() {                 // the same options as on the start screen, in a dialog
   $("#settingsBody").append($("#share"));
@@ -685,6 +700,10 @@ async function sendFeedback() {
 function bindShare() {
   $("#optUsage").onchange = (ev) => setConsent({ usage: ev.target.checked });
   $("#optData").onchange = (ev) => setConsent({ data: ev.target.checked });
+  $("#optUpdates").onchange = async (ev) => {
+    await setConsent({ updates: ev.target.checked });
+    if (ev.target.checked) pollUpdate(); else { S.update = null; renderUpdate(); }
+  };
   $("#showSample").onclick = (ev) => { ev.preventDefault(); showSample(); };
   $("#sampleClose").onclick = () => $("#sample").close();
   $("#btnFeedback2").onclick = openFeedback;
@@ -706,8 +725,8 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry;
-  bindStart(); bindShare(); renderShare();
+  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update;
+  bindStart(); bindShare(); renderShare(); renderUpdate(); pollUpdate();
   if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });

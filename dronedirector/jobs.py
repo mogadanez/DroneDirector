@@ -127,10 +127,16 @@ def export_all(job, project, force=False):
         if skipped:
             job.say(f"  already done, skipping: {len(skipped)}")
     left = sum(t[1]["dur"] for t in tasks)
-    enc = export.choose_encoder(ex["encoder"], codec)
-    speed = 1.3 if enc == "vt" else 10    # minutes of work per minute of video
-    what = (f"hardware {export.CODECS[codec]} {ex['bitrate']}" if enc == "vt"
-            else f"{export.SW_ENCODER[codec]} CRF {ex['crf']}")
+    # codec actually written per source ("source" follows each clip) and the encoder for it
+    src_v = {src: export.source_video(src) for src in {t[0] for t in tasks}}
+    tcodec = {src: export.target(codec, v)[0] for src, v in src_v.items()}
+    encs = {c: export.choose_encoder(ex["encoder"], c) for c in set(tcodec.values())}
+    hw = all(e == "vt" for e in encs.values())
+    speed = 1.3 if hw else 10    # minutes of work per minute of video
+    kinds = sorted({f"{export.CODECS[tcodec[s]].split()[0]} {export.target(codec, v)[1]}-bit "
+                    f"{export.color_label(v)}" for s, v in src_v.items()})
+    what = (", ".join(kinds) + ", colour as in the source, "
+            + (f"hardware, bitrate {ex['bitrate']}" if hw else f"CRF {ex['crf']}"))
     job.total, job.unit = round(left, 1), "s of video"
     job.say(f"exporting to {out}: {len(tasks)} pieces, {left:.0f} s of video, {what} "
             f"(≈ {fmt(left * speed)})  [{ffbin.FFMPEG}]")
@@ -138,7 +144,7 @@ def export_all(job, project, force=False):
     t0, errors = time.time(), 0
     with ThreadPoolExecutor(int(ex["jobs"])) as pool:
         futs = {pool.submit(export.export_one, src, seg, name, out, project.ws / "luts",
-                            enc, ex["crf"], ex["bitrate"], codec): (name, seg)
+                            encs[tcodec[src]], ex["crf"], ex["bitrate"], codec): (name, seg)
                 for src, seg, name in tasks}
         for f in as_completed(futs):
             name, seg = futs[f]

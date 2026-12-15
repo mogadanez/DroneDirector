@@ -35,11 +35,13 @@ def add_common(sp, params=False):
 def add_export(sp):
     sp.add_argument("--out", help="where to put pieces (default <folder>/cuts)")
     sp.add_argument("--jobs", type=int, help="parallel exports (3)")
-    sp.add_argument("--codec", choices=["h264", "hevc"], help="h264: H.264 8-bit (default), hevc: HEVC 10-bit")
+    sp.add_argument("--codec", choices=["source", "h264", "hevc"],
+                    help="source: the source's codec and bit depth (default), h264: H.264 8-bit, "
+                         "hevc: HEVC 10-bit; colour is never changed")
     sp.add_argument("--encoder", choices=["auto", "vt", "sw", "x265"],
                     help="auto: hardware (VideoToolbox) when available, sw: x264 / x265")
     sp.add_argument("--bitrate", help="hardware encoder bitrate: source (default: from the source file, "
-                                      "x1.7 for H.264, x1.2 for HEVC) or a number like 100M")
+                                      "x1.2 in the same codec, x1.7 from HEVC to H.264) or a number like 100M")
     sp.add_argument("--crf", type=int, help="x264 / x265 quality (16)")
     sp.add_argument("--force", action="store_true", help="re-export pieces that are already done")
 

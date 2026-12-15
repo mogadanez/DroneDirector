@@ -114,12 +114,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           DMG=dist/DroneDirector-$VER.dmg
+          REQ="**Requirements:** a Mac with Apple Silicon (M1 or newer), macOS 12 Monterey or newer; drone footage in HLG (made and tested with the DJI Air 3S)."
           if [[ -n ${NOTARY_KEY:-} ]]; then
-            NOTE="Signed and notarized. Apple Silicon (M1 or newer), macOS 12+. Open the dmg and drag DroneDirector to Applications."
+            NOTE="Signed and notarized. Open the dmg and drag DroneDirector to Applications."
             FLAGS=()
           else
             NOTE="Not notarized: macOS blocks the first launch. Allow it in System Settings → Privacy & Security → Open Anyway, or run: xattr -dr com.apple.quarantine /Applications/DroneDirector.app"
             FLAGS=(--prerelease)
+          fi
+          NOTE="$NOTE"$'\n\n'"$REQ"
+          if [[ -f docs/changes/$VER.md ]]; then
+            NOTE="$(cat docs/changes/$VER.md)"$'\n\n'"$NOTE"
           fi
           gh release create "$GITHUB_REF_NAME" "$DMG" --title "DroneDirector $VER" \
             --notes "$NOTE" --generate-notes "${FLAGS[@]}"

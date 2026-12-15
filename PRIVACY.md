@@ -1,8 +1,9 @@
 # Privacy
 
-DroneDirector works offline. Your video never leaves your computer, and nothing is sent anywhere unless
-you turn it on. **⚙** in the toolbar (also on the start screen) has two options, both **off by default**, and
-**What exactly is sent** next to them shows the real data before you decide.
+DroneDirector works offline. Your video never leaves your computer, and nothing about you or your footage is
+sent anywhere unless you turn it on. **⚙** in the toolbar (also on the start screen) has two sharing options,
+both **off by default**, and **What exactly is sent** next to them shows the real data before you decide. The
+only request made by default is the daily new-version check (below), which sends no data.
 
 ## Anonymous usage statistics and error reports
 
@@ -36,6 +37,12 @@ It contains:
 It contains no video, frames, file names, folder paths, capture times or GPS. Data that has not changed since
 the last upload is not sent again. If the upload fails, it waits on your computer and is retried the next time
 the app starts.
+
+## New-version check
+
+Once a day the app asks GitHub (`api.github.com`) for the latest DroneDirector release and shows a link when
+there is a newer one. The request carries nothing about you or your footage; GitHub sees your IP address, as
+with any web request. It is on by default; turn it off with **Check for new versions** in ⚙.
 
 ## Feedback
 

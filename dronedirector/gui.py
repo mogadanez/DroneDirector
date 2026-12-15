@@ -35,7 +35,7 @@ def main(argv=None):
         setup_logs()
     import webview
 
-    from . import ffbin, recent, telemetry
+    from . import ffbin, recent, telemetry, updates
     from .project import Project
     from .server import App, make_server
 
@@ -47,6 +47,7 @@ def main(argv=None):
         project.compute()
     app = App(project, gui=True)
     telemetry.start(gui=True)
+    updates.start()
     httpd = make_server(app, 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     app.autoscan()

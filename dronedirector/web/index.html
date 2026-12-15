@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=10">
+<link rel="stylesheet" href="/style.css?v=11">
 </head>
 <body>
 <section id="start" hidden>
@@ -12,6 +12,7 @@
     <h1>DroneDirector</h1>
     <p class="muted">Cuts raw drone clips into clean, separate stock pieces. Pick a folder with your clips:
       the first time it is analyzed in the background, then you review the cuts and export.</p>
+    <a id="updateLink2" class="update" target="_blank" rel="noopener" hidden></a>
     <div class="start-actions">
       <button id="btnPick" class="primary big">Open folder…</button>
       <button id="btnBack" hidden></button>
@@ -47,10 +48,11 @@
     <span id="folder" class="muted" title="Open another folder"></span>
     <span id="summary"></span>
     <span class="group">
+    <a id="updateLink" class="update" target="_blank" rel="noopener" hidden></a>
     <button id="btnOpen" title="Open another folder">Open…</button>
-    <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
+    <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="/kofi.svg" alt="Support me on Ko-fi"></a>
     <button id="btnScan" title="Analyze new clips in the folder and make player proxies">Rescan folder</button>
-    <button id="btnSettings" title="Data sharing and feedback" hidden>⚙</button>
+    <button id="btnSettings" title="Settings: new versions, data sharing, feedback">⚙</button>
     <button id="btnHelp" title="Help: what is what (?)">?</button>
     </span>
   </div>
@@ -59,8 +61,8 @@
     <button id="btnDefaults" title="Reset all cutting params to their defaults">Default params</button>
     <span id="changed" class="muted"></span>
     <span class="group">
-    <label>codec <select id="codec" title="H.264 8-bit: what most stock sites ask for. HEVC 10-bit: smaller files, more grading room."><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option></select></label>
-    <label title="source: from the source file (x1.7 for H.264, x1.2 for HEVC, 20-200M). Or a fixed number like 100M.">bitrate <input id="bitrate" size="6" list="bitrates" spellcheck="false"></label>
+    <label>codec <select id="codec" title="Colour is never changed: HLG stays HLG, ready for your own grade. Same as source: the source's codec and bit depth (HEVC 10-bit for DJI HLG)."><option value="source">Same as source</option><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option><option disabled>Graded Rec.709: coming soon</option></select></label>
+    <label title="source: from the source file (x1.2 in the same codec, x1.7 from HEVC to H.264, 20-200M). Or a fixed number like 100M.">bitrate <input id="bitrate" size="6" list="bitrates" spellcheck="false"></label>
     <datalist id="bitrates"><option value="source"><option value="80M"><option value="100M"><option value="150M"><option value="200M"></datalist>
     <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware</option><option value="sw">software</option></select></label>
     <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>
@@ -98,8 +100,12 @@
   </form>
 </dialog>
 <dialog id="settings">
-  <div class="dlg-head"><h3>Data sharing and feedback</h3><button id="settingsClose">×</button></div>
+  <div class="dlg-head"><h3>Settings</h3><button id="settingsClose">×</button></div>
   <div id="settingsBody"></div>
+  <label class="opt"><input type="checkbox" id="optUpdates">
+    <span><b>Check for new versions</b>
+    <small>Once a day asks GitHub for the latest DroneDirector release and shows a link when there is a newer
+      one. Nothing about you or your footage is sent.</small></span></label>
   <div class="dlg-actions"><button id="btnFeedback3" hidden>Send feedback…</button></div>
 </dialog>
 <dialog id="sample">
@@ -107,6 +113,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=10"></script>
+<script src="/app.js?v=11"></script>
 </body>
 </html>

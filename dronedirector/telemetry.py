@@ -111,6 +111,7 @@ def settings():
             s.setdefault("usage", False)
             s.setdefault("data", False)
             s.setdefault("uploads", {})
+            s.setdefault("updates", True)        # daily new-version check (updates.py)
             _settings = s
             _save()
         return _settings
@@ -131,13 +132,15 @@ def on(kind):
 def state():
     s = settings()
     return dict(available=available(), usage=bool(s["usage"]), data=bool(s["data"]),
-                install_id=s["install_id"], privacy=PRIVACY_URL)
+                updates=bool(s["updates"]), install_id=s["install_id"], privacy=PRIVACY_URL)
 
 
-def set_consent(usage=None, data=None):
+def set_consent(usage=None, data=None, updates=None):
     with _lock:
         s = settings()
         was = s["usage"]
+        if updates is not None:
+            s["updates"] = bool(updates)
         if usage is not None:
             s["usage"] = bool(usage)
         if data is not None:

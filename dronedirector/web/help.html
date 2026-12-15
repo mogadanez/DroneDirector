@@ -14,7 +14,7 @@
   <h3>The idea</h3>
   <p>Stock sites buy single shots, not edits. DroneDirector takes every raw clip in the folder and finds the
     stretches where the camera does <b>one smooth thing</b>: a steady fly-forward, a slow orbit, a clean reveal.
-    Each such stretch becomes a <b>piece</b>, exported as its own graded file. Nothing is stitched together.</p>
+    Each such stretch becomes a <b>piece</b>, exported as its own file. Nothing is stitched together.</p>
   <ol>
     <li><b>Analysis.</b> Optical flow measures, frame by frame, how the picture moves: sideways, up and down,
       rotation, zoom. This runs once per clip and is cached.</li>
@@ -24,7 +24,8 @@
       dropped, too-long ones are split.</li>
     <li><b>Moderation</b> (this page). You check the decisions, allow markers you disagree with, move bounds,
       add or remove pieces.</li>
-    <li><b>Export.</b> Every enabled piece is graded from HLG to Rec.709 and written in the chosen codec (H.264 8-bit or HEVC 10-bit).</li>
+    <li><b>Export.</b> Every enabled piece is written as its own file, colour untouched (HLG stays HLG), ready for
+      your own grade.</li>
   </ol>
 </section>
 
@@ -197,15 +198,18 @@
     <li><b>Export N pieces</b> writes every enabled piece that is not exported yet to the <code>cuts</code> folder
       next to the footage. Pieces already exported with the same bounds are skipped; files of pieces that are no
       longer in the plan are deleted.</li>
-    <li><b>Color:</b> HLG → Rec.709 with a gentle per-piece auto exposure and white balance, baked into a LUT per piece.</li>
-    <li><b>codec:</b> H.264 8-bit (what most stock sites ask for) or HEVC 10-bit (smaller files, more room for
-      grading). Rec.709 tags, shooting time in the metadata, no audio. Changing the codec makes every piece
-      "to export" again.</li>
+    <li><b>Colour is never changed.</b> HLG footage stays HLG (BT.2020) with its colour tags, so your editor
+      shows it right and you grade it to taste. Grading to Rec.709 in DroneDirector is coming later. The player
+      and the previews here show HLG converted to Rec.709 for viewing only.</li>
+    <li><b>codec:</b> <i>Same as source</i> (default) keeps the source's codec and bit depth: HEVC 10-bit for DJI
+      HLG. H.264 8-bit if a stock site asks for H.264 (8 bits leave less room for grading HLG); HEVC 10-bit
+      otherwise. Each piece keeps the camera make and model and the shooting time (+ the piece start); no
+      audio. Changing the codec makes every piece "to export" again.</li>
     <li><b>encoder:</b> "auto" and "hardware" use the Mac's video encoder (about 1.3 min of work per minute of
       video); "software" uses x264 / x265 and works only with an ffmpeg that has them (not the one in the app).</li>
     <li><b>bitrate</b> applies to the hardware encoder. <code>source</code> (default) takes it from each source
-      clip: ×1.7 for H.264 (it needs more bits than HEVC for the same quality), ×1.2 for HEVC (headroom for
-      the re-encode), kept within 20–200M. A 75 Mbit/s Air 3S clip becomes about 128M in H.264 and 90M in HEVC.
+      clip: ×1.2 when the codec stays the same (headroom for the re-encode), ×1.7 when HEVC becomes H.264 (it
+      needs more bits for the same quality), kept within 20–200M. A 75 Mbit/s Air 3S clip becomes about 128M in H.264 and 90M in HEVC.
       A fixed value like <code>100M</code> is used as is. The value used is in <code>segments.csv</code>.</li>
     <li><b>jobs</b> is how many pieces are encoded at once.</li>
     <li><b>Open…</b> (top right) or a click on the folder path goes back to the start screen to open another
