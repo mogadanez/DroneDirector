@@ -30,7 +30,8 @@ libraries), sets up an arm64 Python 3.12 environment with [uv](https://docs.astr
 and runs on the Mac that built it. To sign and notarize for other Macs:
 
 ```bash
-xcrun notarytool store-credentials dronedirector --apple-id <apple id> --team-id <TEAMID>   # once
+# once: App Store Connect -> Users and Access -> Integrations -> App Store Connect API -> Team key
+xcrun notarytool store-credentials dronedirector --key AuthKey_<KEYID>.p8 --key-id <KEYID> --issuer <issuer id>
 CODESIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=dronedirector scripts/build_app.sh
 ```
 
