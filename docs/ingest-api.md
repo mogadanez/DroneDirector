@@ -5,8 +5,9 @@ clip, the markers the detectors found, the pieces and the user's corrections (al
 manual pieces, excluded pieces). It is used to tune the detector thresholds and presets.
 No video, frames, file names, folder paths or GPS ever leave the computer.
 
-The app sends one upload per footage folder after an export (and only when the data changed
-since the last upload). The server is a small endpoint in the Pack4Back API that validates the
+The app sends one upload per footage folder after an export, and when its window closes if the
+user exported or corrected something in that folder; in both cases only when the data changed since
+the last upload. The server is a small endpoint in the Pack4Back API that validates the
 envelope and stores the body in a private S3 bucket.
 
 ## Endpoint
@@ -56,7 +57,7 @@ can ask for deletion.
   "install_id": "c2a4…",              // uuid4, random per installation
   "folder_id": "91e3…",               // uuid4, random per footage folder (stored in its plan)
   "created": "2026-12-15T17:04:11Z",
-  "trigger": "export",                // export | manual
+  "trigger": "export",                // export | close | manual
   "app": {"version": "0.1.0", "os": "macOS 27.2", "arch": "arm64"},
   "params": {"min_len": 8, "max_len": 58, "jerk": 0.02, "…": "…"},
   "preset": "balanced",               // strict | balanced | lenient | null (custom params)

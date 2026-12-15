@@ -75,6 +75,7 @@ def main(argv=None):
     print("window closed: stopping", flush=True)
     httpd.shutdown()
     kill_children()
+    telemetry.on_close(app.project)
     os._exit(0)
 
 

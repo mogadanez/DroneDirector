@@ -20,7 +20,8 @@ No file names, folder paths, video, frames, GPS or personal data are sent.
 
 ## Cutting data
 
-When on, after each export the app uploads the folder's cutting data to Pack4Back
+When on, the app uploads the folder's cutting data after each export and when you close it (if you
+exported or corrected something in that folder) to Pack4Back
 ([pack4back.com](https://pack4back.com)), where it is used only to tune DroneDirector's detectors and presets.
 It contains:
 

@@ -357,13 +357,13 @@ def _outbox():
     return d
 
 
-def _send_upload(body):
+def _send_upload(body, timeout=60):
     """HTTP status of the upload; raises only when the server was not reached."""
     c = config()
     try:
         code, _ = _post(c["upload_url"], body, {"Content-Type": "application/json",
                                                 "Content-Encoding": "gzip",
-                                                "X-DD-Key": c["upload_key"]}, timeout=60)
+                                                "X-DD-Key": c["upload_key"]}, timeout=timeout)
         return code
     except urllib.error.HTTPError as e:
         return e.code
@@ -373,40 +373,64 @@ def _retry_later(code):
     return code == 429 or code >= 500
 
 
+def _upload(project, trigger, timeout=60):
+    """Build, dedupe and send one upload; a failure that may pass leaves it in the outbox."""
+    try:
+        p = cuts_payload(project, trigger)
+        if not p["clips"]:
+            return
+        core = {k: v for k, v in p.items() if k not in ("upload_id", "created", "trigger")}
+        digest = hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()
+        if settings()["uploads"].get(project.folder_id) == digest:
+            return
+        body = gzip.compress(json.dumps(p, separators=(",", ":")).encode())
+        try:
+            code = _send_upload(body, timeout)
+        except Exception as e:  # noqa: BLE001
+            code, why = None, str(e)
+        if code is None or _retry_later(code):
+            (_outbox() / f"{p['upload_id']}.json.gz").write_bytes(body)
+            print(f"telemetry: upload failed ({code or why}), kept for later", flush=True)
+            return
+        print(f"telemetry: cutting data upload ({trigger}): {len(body) // 1024} KB, HTTP {code}",
+              flush=True)
+        if code >= 300:
+            return
+        with _lock:
+            settings()["uploads"][project.folder_id] = digest
+            _save()
+        return True
+    except Exception as e:  # noqa: BLE001
+        print(f"telemetry: upload skipped: {e}", flush=True)
+        capture(e)
+
+
 def upload_folder(project, trigger="export"):
     """Upload the folder's cutting data in the background if the option is on and it changed."""
     if not on("data"):
         return
 
     def run():
-        try:
-            p = cuts_payload(project, trigger)
-            if not p["clips"]:
-                return
-            core = {k: v for k, v in p.items() if k not in ("upload_id", "created", "trigger")}
-            digest = hashlib.sha256(json.dumps(core, sort_keys=True).encode()).hexdigest()
-            if settings()["uploads"].get(project.folder_id) == digest:
-                return
-            body = gzip.compress(json.dumps(p, separators=(",", ":")).encode())
-            try:
-                code = _send_upload(body)
-            except Exception as e:  # noqa: BLE001
-                code, why = None, str(e)
-            if code is None or _retry_later(code):
-                (_outbox() / f"{p['upload_id']}.json.gz").write_bytes(body)
-                print(f"telemetry: upload failed ({code or why}), kept for later", flush=True)
-                return
-            print(f"telemetry: cutting data upload: {len(body) // 1024} KB, HTTP {code}", flush=True)
-            if code >= 300:
-                return
-            with _lock:
-                settings()["uploads"][project.folder_id] = digest
-                _save()
+        if _upload(project, trigger):
             flush_outbox()
-        except Exception as e:  # noqa: BLE001
-            print(f"telemetry: upload skipped: {e}", flush=True)
-            capture(e)
     _bg(run)
+
+
+def worked_on(project):
+    """Did the user do anything worth sending in this folder: corrections or an export?"""
+    plan = project.plan or {}
+    return any(any(e.values()) for e in project.edits.values()) or \
+        bool((plan.get("summary") or {}).get("exported"))
+
+
+def on_close(project, timeout=8):
+    """The window closed: send what changed since the last upload (waits at most ~timeout s;
+    if the server is slow or offline the upload stays in the outbox for the next start)."""
+    if project is not None and on("data") and worked_on(project):
+        _upload(project, "close", timeout)
+    if _sentry:
+        import sentry_sdk
+        sentry_sdk.flush(2)
 
 
 def flush_outbox():
