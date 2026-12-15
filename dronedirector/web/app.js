@@ -117,7 +117,12 @@ function curvePath(clip) {
   const mx = Math.max(0.02, ...c);
   return c.map((v, i) => `${i ? "L" : "M"}${(1000 * i / (c.length - 1)).toFixed(1)},${(30 - 28 * v / mx).toFixed(1)}`).join("");
 }
-function tickStep(d) { return d <= 20 ? 2 : d <= 45 ? 5 : d <= 120 ? 10 : 30; }
+// tick step so that labels stay at least ~34 px apart on a track px wide
+function tickStep(d, px) {
+  for (const st of [1, 2, 5, 10, 15, 30, 60, 120, 300]) if (st / d * px >= 34) return st;
+  return 600;
+}
+const trackWidth = () => Math.max(160, $("#rows").clientWidth - 162);   // minus play button and name
 
 // overlapping markers are stacked: each goes to the first lane where it fits
 const LANE = 10;
@@ -149,9 +154,42 @@ function stepMarker(dir) {
 }
 
 function renderRows() {
-  const box = $("#rows"); box.innerHTML = "";
+  const box = $("#rows"), side = $("#side");
+  const old = S.stem && document.querySelector(`.row[data-stem="${S.stem}"]`);
+  const anchor = old ? old.getBoundingClientRect().top : null;
+  if (side.parentElement === box) moveEl($("main"), side, null);   // keep the player alive
+  box.innerHTML = "";
   for (const clip of S.plan.clips) box.append(renderRow(clip));
+  placeSide(anchor);
   updatePlayhead();
+}
+
+// --- narrow screens: the player panel goes right under the active row ---------
+const NARROW = matchMedia("(max-width: 1100px)");
+function moveEl(parent, el, ref) {
+  if (parent.moveBefore) { try { parent.moveBefore(el, ref); return; } catch (e) { /* fall back */ } }
+  parent.insertBefore(el, ref);
+}
+function placeSide(anchor, reveal) {
+  const side = $("#side");
+  if (!NARROW.matches) {
+    side.classList.remove("inline"); side.hidden = false;
+    if (side.parentElement !== $("main")) moveEl($("main"), side, null);
+    return;
+  }
+  side.classList.add("inline");
+  const row = S.stem && document.querySelector(`.row[data-stem="${S.stem}"]`);
+  side.hidden = !row;
+  if (!row) return;
+  const before = anchor ?? row.getBoundingClientRect().top;
+  if (row.nextElementSibling !== side) moveEl(row.parentElement, side, row.nextElementSibling);
+  const shift = row.getBoundingClientRect().top - before;          // keep the row where it was
+  if (shift) window.scrollBy(0, shift);
+  if (reveal) {                                                     // show the panel, but keep the row on screen
+    const r = row.getBoundingClientRect(), b = side.getBoundingClientRect().bottom;
+    const need = Math.min(b - innerHeight + 8, r.top - 8);
+    if (need > 0) window.scrollBy(0, need);
+  }
 }
 function renderRow(clip) {
   const nm = short(clip.stem);
@@ -188,7 +226,7 @@ function renderRow(clip) {
   }
   for (const s of clip.segments) track.append(renderSeg(clip, s, track));
   const ticks = h("div", { class: "ticks" });
-  const st = tickStep(clip.duration);
+  const st = tickStep(clip.duration, trackWidth());
   for (let t = st; t < clip.duration - st * 0.4; t += st) ticks.append(h("span", { style: { left: pc(t, clip) } }, t));
   track.append(ticks);
   track.append(h("div", { class: "playhead", hidden: S.stem !== clip.stem }));
@@ -451,6 +489,7 @@ async function loadClip(stem, t, play, range) {
     S.stem = stem;
     document.querySelectorAll(".row").forEach((r) => r.classList.toggle("active", r.dataset.stem === stem));
     document.querySelectorAll(".playhead").forEach((p) => (p.hidden = p.closest(".row").dataset.stem !== stem));
+    placeSide(undefined, true);
     $("#nowclip").textContent = `${short(stem).num} · ${clip.file}`;
     if (!clip.proxy) { video.removeAttribute("src"); video.load(); return; }
     video.src = `/video/${stem}.mp4`;
@@ -527,7 +566,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=5")).text();
+    box.innerHTML = await (await fetch("/help.html?v=6")).text();
     $("#helpClose").onclick = closeHelp;
     box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
       const a = ev.target.closest("a[href^='#']");
@@ -553,6 +592,12 @@ async function init() {
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
   $("#btnExport").onclick = () => startJob("/api/export", {});
   $("#btnScan").onclick = () => startJob("/api/scan", {});
+  NARROW.addEventListener("change", () => S.plan && renderRows());
+  let rsTm = null, rsW = innerWidth;
+  addEventListener("resize", () => {                 // tick density follows the width
+    clearTimeout(rsTm);
+    rsTm = setTimeout(() => { if (S.plan && innerWidth !== rsW) { rsW = innerWidth; renderRows(); } }, 200);
+  });
   $("#btnHelp").onclick = () => (helpOpen() ? closeHelp() : openHelp());
   $("#helpShade").onclick = closeHelp;
   video.addEventListener("timeupdate", updatePlayhead);
