@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=11">
+<link rel="stylesheet" href="/style.css?v=14">
 </head>
 <body>
 <section id="start" hidden>
@@ -51,7 +51,8 @@
     <a id="updateLink" class="update" target="_blank" rel="noopener" hidden></a>
     <button id="btnOpen" title="Open another folder">Open…</button>
     <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="/kofi.svg" alt="Support me on Ko-fi"></a>
-    <button id="btnScan" title="Analyze new clips in the folder and make player proxies">Rescan folder</button>
+    <button id="btnScan" title="Analyze clips added to the folder since the last scan and make missing player proxies. Clips already analyzed are not touched: use Re-analyze all for that.">Rescan folder</button>
+    <button id="btnReanalyze" title="Analyze every clip again from scratch (camera motion; player proxies are kept). Params and edits stay.">Re-analyze all</button>
     <button id="btnSettings" title="Settings: new versions, data sharing, feedback">⚙</button>
     <button id="btnHelp" title="Help: what is what (?)">?</button>
     </span>
@@ -59,6 +60,7 @@
   <div id="params"></div>
   <div class="bar">
     <button id="btnDefaults" title="Reset all cutting params to their defaults">Default params</button>
+    <button id="btnResetEdits" title="Remove every manual edit in this folder: allowed markers, manual pieces, excluded pieces">Reset edits</button>
     <span id="changed" class="muted"></span>
     <span class="group">
     <label>codec <select id="codec" title="Colour is never changed: HLG stays HLG, ready for your own grade. Same as source: the source's codec and bit depth (HEVC 10-bit for DJI HLG)."><option value="source">Same as source</option><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option><option disabled>Graded Rec.709: coming soon</option></select></label>
@@ -99,6 +101,13 @@
     <div class="dlg-actions"><button type="button" id="fbCancel">Cancel</button><button type="button" id="fbSend" class="primary">Send</button></div>
   </form>
 </dialog>
+<dialog id="confirm">
+  <form method="dialog">
+    <h3 id="cfTitle"></h3>
+    <p id="cfText" class="muted"></p>
+    <div class="dlg-actions"><button type="button" id="cfCancel">Cancel</button><button type="button" id="cfOk" class="primary"></button></div>
+  </form>
+</dialog>
 <dialog id="settings">
   <div class="dlg-head"><h3>Settings</h3><button id="settingsClose">×</button></div>
   <div id="settingsBody"></div>
@@ -113,6 +122,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=11"></script>
+<script src="/app.js?v=14"></script>
 </body>
 </html>

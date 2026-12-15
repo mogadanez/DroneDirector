@@ -34,7 +34,7 @@ class App:
     def meta(self):
         pr = self.project
         return dict(defaults=segment.DEFAULTS, export_defaults=EXPORT_DEFAULTS,
-                    params=segment.PARAM_INFO, types=segment.TYPES,
+                    params=segment.PARAM_INFO, switches=segment.SWITCHES, types=segment.TYPES,
                     presets=segment.PRESETS, preset_info=segment.PRESET_INFO,
                     codecs=export.CODECS, gui=self.gui,
                     plan_path=str(pr.plan_path) if pr else None, out=str(pr.out) if pr else None,
@@ -99,8 +99,10 @@ class App:
         """Edits from the page, with usage events for what changed."""
         pr = self.need()
         old_p, old_x = dict(pr.params), dict(pr.export)
-        old_e = {stem: {k: len(v) for k, v in pr.edits.get(stem, {}).items()}
-                 for stem in (data.get("edits") or {})}
+        def counts(stem):
+            e = pr.edits.get(stem, {})
+            return {k: len(v) for k, v in e.items() if isinstance(v, list)}, e.get("preset")
+        old_e = {stem: counts(stem) for stem in (data.get("edits") or {})}
         plan = pr.apply(data)
         changed = sorted(k for k in pr.params if pr.params[k] != old_p.get(k))
         if changed:
@@ -109,10 +111,13 @@ class App:
         if pr.export != old_x:
             telemetry.event("export_settings", codec=pr.export["codec"], encoder=pr.export["encoder"],
                             bitrate="source" if pr.export["bitrate"] == "source" else "fixed")
-        for stem, before in old_e.items():
-            for k, n in ((k, len(v)) for k, v in pr.edits.get(stem, {}).items()):
+        for stem, (before, preset) in old_e.items():
+            now, now_preset = counts(stem)
+            for k, n in now.items():
                 if n != before.get(k, 0):
                     telemetry.event("edit", kind=k, delta=n - before.get(k, 0))
+            if now_preset != preset:
+                telemetry.event("clip_preset", preset=now_preset or "folder")
         return plan
 
 

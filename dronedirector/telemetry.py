@@ -31,7 +31,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, recent
+from . import __version__, analyze, recent
 
 PRIVACY_URL = "https://github.com/mogadanez/DroneDirector/blob/main/PRIVACY.md"
 GA_URL = "https://www.google-analytics.com/mp/collect"
@@ -347,7 +347,7 @@ def cuts_payload(project, trigger="export", sample=False):
                 folder_id=project.folder_id,
                 created=datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                 trigger=trigger,
-                app=dict(version=__version__, os=f"macOS {platform.mac_ver()[0]}",
+                app=dict(version=__version__, analysis=analyze.VERSION, os=f"macOS {platform.mac_ver()[0]}",
                          arch=platform.machine()),
                 params=plan["params"], preset=_preset(plan["params"]),
                 export=dict(codec=ex["codec"], encoder=ex["encoder"], bitrate=ex["bitrate"]),

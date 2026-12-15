@@ -64,8 +64,24 @@ function buildParams() {
   }
   box.append(pf);
   const groups = {};
+  const switchOf = Object.fromEntries(Object.entries(S.meta.switches).map(([k, g]) => [g, k]));
   for (const [k, [grp, label, about]] of Object.entries(S.meta.params)) {
-    if (!groups[grp]) { groups[grp] = h("fieldset", {}, h("legend", {}, grp)); box.append(groups[grp]); }
+    if (S.meta.switches[k]) continue;
+    if (!groups[grp]) {
+      const sw = switchOf[grp];
+      const legend = h("legend", {}, grp);
+      if (sw) {
+        const cb = h("input", { type: "checkbox", id: `p_${sw}`, onchange: () => {
+          const params = { ...S.plan.params, [sw]: cb.checked ? 1 : 0 };
+          if (sw === "drift_on" && cb.checked && !params.drift && !params.speed_drift) {
+            params.drift = S.meta.defaults.drift; params.speed_drift = S.meta.defaults.speed_drift;
+          }
+          save({ params });
+        } });
+        legend.replaceChildren(h("label", { class: "sw", title: `${grp}: ${cb.checked ? "on" : "off"}. Off: its markers are shown faded and do not cut.` }, cb, grp));
+      }
+      groups[grp] = h("fieldset", { id: `grp_${sw || grp}` }, legend); box.append(groups[grp]);
+    }
     const inp = h("input", { type: "number", step: "any", id: `p_${k}`, title: `${k}: ${about}\ndefault ${S.meta.defaults[k]}`,
       onchange: () => { const v = parseFloat(inp.value); if (!isNaN(v)) save({ params: { ...S.plan.params, [k]: v } }); } });
     groups[grp].append(h("label", { title: inp.title }, label, inp));
@@ -85,13 +101,20 @@ function renderHeader() {
     const inp = $(`#p_${k}`);
     const isCh = Math.abs(p.params[k] - S.meta.defaults[k]) > 1e-9;
     changed += isCh;
+    if (S.meta.switches[k]) {
+      inp.checked = !!p.params[k];
+      const fs = $(`#grp_${k}`);
+      fs.classList.toggle("off", !p.params[k]);
+      fs.disabled = !p.params[k];
+      continue;
+    }
     inp.classList.toggle("changed", isCh);
     if (document.activeElement !== inp) inp.value = p.params[k];
   }
-  for (const [name, vals] of Object.entries(S.meta.presets)) {
-    const on = Object.entries(vals).every(([k, v]) => Math.abs(p.params[k] - v) < 1e-9);
-    $(`#preset_${name}`).classList.toggle("active", on);
-  }
+  for (const name of Object.keys(S.meta.presets)) $(`#preset_${name}`).classList.toggle("active", activePreset() === name);
+  const ec = editCounts(), edits = ec.allow + ec.pinned + ec.excluded + ec.preset;
+  $("#btnResetEdits").disabled = !edits;
+  $("#btnResetEdits").textContent = edits ? `Reset edits (${edits})` : "Reset edits";
   $("#changed").textContent = changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`;
   for (const id of ["codec", "bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
   const todo = p.clips.flatMap((c) => c.segments).filter((x) => x.enabled && !x.exported);
@@ -203,7 +226,9 @@ function renderRow(clip) {
   row.append(h("button", { class: "play", title: "Play the clip from the start", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, true); } }, "▶"));
   row.append(h("div", { class: "name", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, false); } },
     h("b", {}, nm.num), h("small", {}, `${nm.time} · ${clip.analyzed ? fmtT(clip.duration) + " s" : "not analyzed"}`),
-    h("small", {}, `${on.length} pc · ${on.reduce((a, s) => a + s.dur, 0).toFixed(0)} s`)));
+    h("small", {}, `${on.length} pc · ${on.reduce((a, s) => a + s.dur, 0).toFixed(0)} s`),
+    clip.edits.preset ? h("span", { class: `cpreset p-${clip.edits.preset}`, title: "This clip has its own preset (click the name to change)" },
+      S.meta.preset_info[clip.edits.preset][0]) : ""));
   const track = h("div", { class: "track" });
   row.append(track);
   if (!clip.analyzed) { track.append(h("div", { class: "muted", style: { padding: "18px 10px" } }, "clip is not analyzed yet: use Rescan folder")); return row; }
@@ -222,11 +247,11 @@ function renderRow(clip) {
   track.style.setProperty("--top", `${n * LANE + 4}px`);
   for (const m of clip.markers) {
     const w = Math.max(m.end - m.start, 0.05);
-    if (!m.allowed) track.append(h("div", { class: `band t-${m.type}`, style: { left: pc(m.start, clip), width: pc(w, clip) } }));
+    if (!m.allowed && !m.off) track.append(h("div", { class: `band t-${m.type}`, style: { left: pc(m.start, clip), width: pc(w, clip) } }));
     const sel = S.sel && S.sel.kind === "mk" && S.sel.stem === clip.stem && S.sel.id === m.id;
-    track.append(h("div", { class: `mk t-${m.type} ${m.allowed ? "allowed" : ""} ${sel ? "sel" : ""}`,
+    track.append(h("div", { class: `mk t-${m.type} ${m.allowed ? "allowed" : ""} ${m.off ? "off" : ""} ${sel ? "sel" : ""}`,
       style: { left: pc(m.start, clip), width: pc(w, clip), top: `${1 + lane[m.id] * LANE}px` },
-      title: `${typeName(m.type)} ${fmtT(m.start)}–${fmtT(m.end)} s${m.allowed ? " (allowed)" : ""}`,
+      title: `${typeName(m.type)} ${fmtT(m.start)}–${fmtT(m.end)} s${m.off ? " (detector off)" : m.allowed ? " (allowed)" : ""}`,
       onclick: (ev) => { ev.stopPropagation(); selectMarker(clip, m, true); } }));
   }
   for (const s of clip.segments) track.append(renderSeg(clip, s, track));
@@ -325,7 +350,7 @@ function toggleAllow(clip, m) {
 }
 function resetClip(clip) {
   S.sel = { kind: "clip", stem: clip.stem };
-  saveEdits(clip, { allow: [], pinned: [], excluded: [] });
+  saveEdits(clip, { allow: [], pinned: [], excluded: [], preset: clip.edits.preset || null });
 }
 
 // --- selection -------------------------------------------------------------
@@ -428,7 +453,8 @@ function infoMarker(box, clip, m) {
     h("button", { title: "Next marker (])", disabled: gi < 0 || gi >= list.length - 1, onclick: () => stepMarker(1) }, "›"),
     h("span", {}, `marker ${ci + 1} of ${inClip.length} in this clip · ${gi + 1} of ${list.length} overall`)));
   box.append(h("h3", {}, h("span", { class: `dot t-${m.type}` }), `${T.name} · ${fmtT(m.start)}–${fmtT(m.end)} s`,
-    m.allowed ? h("span", { class: "badge allowed" }, "allowed: does not cut") : ""));
+    m.off ? h("span", { class: "badge off" }, "detector off: does not cut")
+      : m.allowed ? h("span", { class: "badge allowed" }, "allowed: does not cut") : ""));
   box.append(h("p", {}, T.about || ""));
   const vals = fmtMarkerValue(m);
   const rows = [h("tr", {}, h("td", {}, "Clip"), h("td", {}, `${short(clip.stem).num} (${clip.file})`)),
@@ -476,13 +502,24 @@ function infoClip(box, clip) {
     h("tr", {}, h("td", {}, "Duration"), h("td", {}, `${clip.duration.toFixed(1)} s, ${clip.fps} fps`)),
     h("tr", {}, h("td", {}, "Markers"), h("td", {}, Object.entries(cnt).map(([t, n]) => `${typeName(t)}: ${n}`).join(", ") || "none")),
     h("tr", {}, h("td", {}, "Edits"), h("td", {}, `${e.allow.length} markers allowed, ${e.pinned.length} manual pieces, ${e.excluded.length} excluded`))));
+  const folderPreset = activePreset();
+  const pr = h("div", { class: "clip-preset" }, h("b", {}, "Preset for this clip"));
+  const opts = [[null, `Folder (${folderPreset ? S.meta.preset_info[folderPreset][0] : "custom"})`],
+    ...Object.entries(S.meta.preset_info).map(([k, [label]]) => [k, label])];
+  for (const [k, label] of opts) {
+    pr.append(h("button", { class: (e.preset || null) === k ? "active" : "",
+      title: k ? `${S.meta.preset_info[k][1]} Only this clip; length params and detector switches stay the folder's.`
+        : "Use the folder's params (the bar at the top)",
+      onclick: () => { S.sel = { kind: "clip", stem: clip.stem }; saveEdits(clip, { ...e, preset: k }); } }, label));
+  }
+  box.append(pr);
   const list = h("div", {});
   for (const s of clip.segments) list.append(h("div", {}, h("span", { class: "plink", onclick: () => selectSeg(clip, s, true) }, segLabel(s)),
     ` ${s.dur.toFixed(1)} s · ${s.motion} · ${s.enabled ? (s.exported ? "exported" : "to export") : s.status === "short" ? "short" : "do not export"}`));
   box.append(h("div", { style: { margin: "8px 0" } }, h("b", {}, "Pieces"), list));
   const act = h("div", { class: "actions" },
     h("button", { onclick: () => { const t = S.stem === clip.stem ? video.currentTime : 0; pinSegment(clip, null, t, Math.min(clip.duration, t + 10)); } }, "+ 10 s piece from current frame"));
-  if (e.allow.length || e.pinned.length || e.excluded.length) act.append(h("button", { onclick: () => resetClip(clip) }, "Reset clip edits"));
+  if (e.allow.length || e.pinned.length || e.excluded.length) act.append(h("button", { title: "Allowed markers, manual and excluded pieces of this clip (its preset stays)", onclick: () => resetClip(clip) }, "Reset clip edits"));
   box.append(act);
 }
 
@@ -541,6 +578,46 @@ function setJob(job) {
   if (running) pollTm = setTimeout(async () => { try { setJob(await api("/api/job")); } catch (e) { toast(e.message); } }, 1000);
   else if (wasRunning) api("/api/plan").then(setPayload);
 }
+function activePreset() {     // the folder's preset, or null for custom thresholds
+  return Object.keys(S.meta.presets).find((name) =>
+    Object.entries(S.meta.presets[name]).every(([k, v]) => Math.abs(S.plan.params[k] - v) < 1e-9)) || null;
+}
+function confirmDlg(title, text, ok) {
+  return new Promise((resolve) => {
+    const d = $("#confirm");
+    $("#cfTitle").textContent = title; $("#cfText").textContent = text; $("#cfOk").textContent = ok;
+    const done = (v) => { d.close(); resolve(v); };
+    $("#cfOk").onclick = () => done(true);
+    $("#cfCancel").onclick = () => done(false);
+    d.oncancel = () => resolve(false);
+    d.showModal(); $("#cfOk").focus();
+  });
+}
+function editCounts() {
+  const n = { allow: 0, pinned: 0, excluded: 0, preset: 0 };
+  for (const c of S.plan.clips) {
+    for (const k of ["allow", "pinned", "excluded"]) n[k] += ((c.edits || {})[k] || []).length;
+    n.preset += !!(c.edits || {}).preset;
+  }
+  return n;
+}
+async function reanalyzeAll() {
+  const clips = S.plan.clips, dur = clips.reduce((a, c) => a + (c.duration || 0), 0);
+  const est = Math.max(1, Math.round(dur * 0.11 / 60));
+  if (await confirmDlg("Re-analyze all clips?",
+    `Camera motion of all ${clips.length} clips (${fmtDur(dur)} of video) is measured again from scratch: about ${est} min. `
+    + "Use it after an update that changes the analysis, or if markers look wrong. Params, edits and player proxies stay.",
+    "Re-analyze all")) startJob("/api/scan", { force: true });
+}
+async function resetEdits() {
+  const n = editCounts();
+  if (!(n.allow + n.pinned + n.excluded + n.preset)) return;
+  if (await confirmDlg("Reset all edits?",
+    `Removes ${n.allow} allowed marker${n.allow === 1 ? "" : "s"}, ${n.pinned} manual piece${n.pinned === 1 ? "" : "s"} and `
+    + `${n.excluded} excluded piece${n.excluded === 1 ? "" : "s"} and ${n.preset} clip preset${n.preset === 1 ? "" : "s"} in all clips: `
+    + "the cuts go back to what the detectors decide with the folder's params. Params stay. This cannot be undone.", "Reset edits"))
+    save({ edits: Object.fromEntries(S.plan.clips.map((c) => [c.stem, { allow: [], pinned: [], excluded: [], preset: null }])) });
+}
 async function startJob(path, body) {
   try { setJob(await api(path, body)); } catch (e) { toast(e.message); }
 }
@@ -575,7 +652,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=11")).text();
+    box.innerHTML = await (await fetch("/help.html?v=14")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -732,6 +809,8 @@ async function init() {
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
   $("#btnExport").onclick = () => startJob("/api/export", {});
   $("#btnScan").onclick = () => startJob("/api/scan", {});
+  $("#btnReanalyze").onclick = reanalyzeAll;
+  $("#btnResetEdits").onclick = resetEdits;
   NARROW.addEventListener("change", () => S.plan && renderRows());
   let rsTm = null, rsW = innerWidth;
   addEventListener("resize", () => {                 // tick density follows the width

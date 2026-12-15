@@ -58,7 +58,7 @@ can ask for deletion.
   "folder_id": "91e3…",               // uuid4, random per footage folder (stored in its plan)
   "created": "2026-12-15T17:04:11Z",
   "trigger": "export",                // export | close | manual
-  "app": {"version": "0.1.0", "os": "macOS 27.2", "arch": "arm64"},
+  "app": {"version": "0.1.0", "analysis": 2, "os": "macOS 27.2", "arch": "arm64"},  // analysis: motion-analysis version of "signals"
   "params": {"min_len": 8, "max_len": 58, "jerk": 0.02, "…": "…"},
   "preset": "balanced",               // strict | balanced | lenient | null (custom params)
   "export": {"codec": "h264", "encoder": "auto", "bitrate": "source"},
@@ -71,7 +71,8 @@ can ask for deletion.
       "edits": {
         "allow":    [{"type": "speed", "start": 14.6, "end": 20.4}],
         "pinned":   [{"start": 3.7, "end": 16.9}],
-        "excluded": [{"start": 24.0, "end": 31.1}]
+        "excluded": [{"start": 24.0, "end": 31.1}],
+        "preset":   "lenient"           // this clip's own preset, null = the folder's params
       },
       "markers": [{"type": "jerk", "start": 11.7, "end": 15.6, "allowed": false,
                    "value": 2.47, "…": "…"}],

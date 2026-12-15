@@ -214,3 +214,13 @@ a.update { color: #fff; background: #2e7d4f; border-radius: 5px; padding: 3px 9p
 a.update:hover { background: #379a60; }
 .start-box a.update { display: inline-block; margin: 6px 0 0; }
 #settings .opt { margin-top: 8px; }
+#params fieldset.off { opacity: .45; }
+#params legend label.sw { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; cursor: pointer; font: inherit; color: inherit; }
+#params legend label.sw input { margin: 0; accent-color: #4a90e2; }
+.mk.off { opacity: .3; }
+.badge.off { border: 1px solid #888; color: #aaa; }
+.cpreset { display: inline-block; margin-top: 2px; font-size: 10px; padding: 0 5px; border-radius: 3px; border: 1px solid var(--line); color: var(--text); }
+.cpreset.p-strict { border-color: #c77; } .cpreset.p-lenient { border-color: #7b7; } .cpreset.p-balanced { border-color: #79c; }
+.clip-preset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
+.clip-preset b { margin-right: 6px; }
+.clip-preset button.active { background: #4a90e2; color: #fff; border-color: #4a90e2; }

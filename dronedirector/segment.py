@@ -10,6 +10,7 @@ Detectors (every firing is a marker on the timeline):
 Frames under markers that are not allowed are bad; good stretches between them are candidates.
 Shorter than min_len: "short" (not exported); longer than max_len: split (split marker).
 An allowed (whitelisted) marker does not cut; all other thresholds stay the same.
+A detector switched off (<type>_on = 0) still shows its markers, marked "off", but they do not cut.
 """
 import numpy as np
 
@@ -26,10 +27,16 @@ DEFAULTS = dict(
     speed_jump=1.6,
     speed_eps=0.004,
     speed_edge=3.0,
-    drift=0,
+    drift=0.01,
     drift_rel=0.45,
-    speed_drift=0,
+    speed_drift=2.0,
+    jerk_on=1,
+    change_on=1,
+    speed_on=1,
+    drift_on=0,
 )
+# detector on/off switch of each params group (a checkbox in the group's title on the page)
+SWITCHES = {"jerk_on": "Jerks", "change_on": "Motion change", "speed_on": "Speed", "drift_on": "Gradual drift"}
 
 # group, label, explanation: for the page and --help
 PARAM_INFO = {
@@ -45,9 +52,13 @@ PARAM_INFO = {
     "speed_jump": ("Speed", "jump ×", "Speed changed by more than this factor within 2 s"),
     "speed_eps": ("Speed", "zero", "Near-zero speed (so hovering gives no false jumps)"),
     "speed_edge": ("Speed", "edge, s", "Acceleration at the start and braking at the end of a recording are not jumps"),
-    "drift": ("Gradual drift", "direction", ">0: cut when direction drifts from the initial one by more than this"),
+    "drift": ("Gradual drift", "direction", "Cut when direction drifts from the initial one by more than this (0: no)"),
     "drift_rel": ("Gradual drift", "share", "...or by this share of speed (~25°)"),
-    "speed_drift": ("Gradual drift", "speed ×", ">0: cut when speed drifts from the initial one by more than N times"),
+    "speed_drift": ("Gradual drift", "speed ×", "Cut when speed drifts from the initial one by more than N times (0: no)"),
+    "jerk_on": ("Jerks", "on", "1: jerks cut, 0: off (markers shown, do not cut)"),
+    "change_on": ("Motion change", "on", "1: motion changes cut, 0: off"),
+    "speed_on": ("Speed", "on", "1: speed jumps cut, 0: off"),
+    "drift_on": ("Gradual drift", "on", "1: gradual drift cuts, 0: off (default)"),
 }
 
 TYPES = {
@@ -62,7 +73,7 @@ TYPES = {
     "split": dict(name="Length split", params=["max_len"],
                   about="A piece longer than max_len is split into equal parts."),
     "drift": dict(name="Gradual drift", params=["drift", "drift_rel", "speed_drift"],
-                  about="Motion gradually drifted from the initial one (enabled by drift / speed_drift > 0)."),
+                  about="Motion gradually drifted from the initial one (off by default: tick Gradual drift)."),
 }
 
 # Strictness presets: they set detector thresholds only; length params (min_len, max_len,
@@ -246,7 +257,8 @@ def detect(sg, fps, p, allow=()):
                 m.update(peak=r2((a + b) / 2 / fps), value=r2((b - a) / fps), threshold=0.5,
                          ratio=r2((b - a) / fps / 0.5))
             m["allowed"] = overlaps(allow, typ, m["start"], m["end"])
-            if not m["allowed"]:
+            m["off"] = not p.get(f"{typ}_on", 1)
+            if not m["allowed"] and not m["off"]:
                 bad[a:b] |= mask[a:b]
             markers.append(m)
 
@@ -257,14 +269,15 @@ def detect(sg, fps, p, allow=()):
         start = a
         while start < b:                     # gradual drift (off by default)
             cut = np.zeros(b - start, bool)
-            if p["drift"] > 0:
+            drift_on = bool(p.get("drift_on", 1))
+            if drift_on and p["drift"] > 0:
                 s = sg["s"][start:b]
                 m = np.cumsum(s, 0) / np.arange(1, len(s) + 1)[:, None]
                 mn = np.linalg.norm(m, axis=1, keepdims=True)
                 u = m / np.maximum(mn, 1e-9)
                 dev = np.linalg.norm(s - u * np.sum(s * u, 1, keepdims=True), axis=1)
                 cut |= dev > np.maximum(p["drift"], p["drift_rel"] * mn[:, 0])
-            if p["speed_drift"] > 0:
+            if drift_on and p["speed_drift"] > 0:
                 v0 = sg["speed"][start:start + int(2 * fps)].mean() + p["speed_eps"]
                 vr = (sg["speed"][start:b] + p["speed_eps"]) / v0
                 cut |= (vr > p["speed_drift"]) | (vr < 1 / p["speed_drift"])

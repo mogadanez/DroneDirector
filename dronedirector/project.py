@@ -11,6 +11,7 @@ User edits per clip (clips[].edits):
   allow    [{type, start, end}]  whitelisted markers: that detector does not cut here
   pinned   [{start, end}]        manual pieces (moved bounds / added), used as they are
   excluded [{start, end}]        auto pieces not to export
+  preset   strict|balanced|lenient|null   this clip's detector thresholds (null: the folder's)
 """
 import json
 import threading
@@ -18,7 +19,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import segment
+from . import analyze, segment
 from .export import read_csv, row_matches, valid_bitrate
 
 VIDEO_EXT = {".mp4", ".mov"}
@@ -28,7 +29,8 @@ EXPORT_DEFAULTS = dict(out="cuts", codec="source", encoder="auto", bitrate="sour
 
 
 def empty_edits():
-    return dict(allow=[], pinned=[], excluded=[])
+    # preset: strict | balanced | lenient for this clip's detector thresholds, None = the folder's params
+    return dict(allow=[], pinned=[], excluded=[], preset=None)
 
 
 def overlap(a0, a1, b0, b1):
@@ -62,7 +64,7 @@ class Project:
         return o if o.is_absolute() else self.folder / o
 
     def cache_file(self, clip):
-        return self.ws / "cache" / f"{Path(clip).stem}.npz"
+        return self.ws / "cache" / f"{Path(clip).stem}.v{analyze.VERSION}.npz"
 
     def proxy_file(self, clip):
         return self.ws / "proxy" / f"{Path(clip).stem}.mp4"
@@ -80,14 +82,18 @@ class Project:
     # --- load / save -----------------------------------------------------------
     def _load(self, data):
         self.folder_id = data.get("folder_id")
-        self.params.update({k: float(v) for k, v in data.get("params", {}).items()
-                            if k in segment.DEFAULTS})
+        saved = data.get("params", {})
+        self.params.update({k: float(v) for k, v in saved.items() if k in segment.DEFAULTS})
+        if "drift_on" not in saved:     # plans before the switches: drift was on when a value > 0
+            self.params["drift_on"] = float(bool(saved.get("drift") or saved.get("speed_drift")))
         self.export.update({k: v for k, v in data.get("export", {}).items() if k in EXPORT_DEFAULTS})
         if self.export["encoder"] == "x265":     # old name of the software encoder
             self.export["encoder"] = "sw"
         for c in data.get("clips", []):
             e = empty_edits()
             e.update({k: v for k, v in (c.get("edits") or {}).items() if k in e})
+            if e["preset"] not in segment.PRESETS:
+                e["preset"] = None
             if any(e.values()):
                 self.edits[c["stem"]] = e
 
@@ -109,6 +115,8 @@ class Project:
             for stem, e in (data.get("edits") or {}).items():
                 ee = empty_edits()
                 ee.update({k: v for k, v in e.items() if k in ee})
+                if ee["preset"] not in segment.PRESETS:
+                    ee["preset"] = None
                 self.edits[stem] = ee
             return self.compute()
 
@@ -125,6 +133,8 @@ class Project:
 
     def clip_plan(self, clip, edits, params=None):
         p = params or self.params
+        if edits.get("preset") in segment.PRESETS:      # per-clip preset over the folder's thresholds
+            p = {**p, **segment.PRESETS[edits["preset"]]}
         sig = self.signals(clip)
         if sig is None:
             return dict(stem=clip.stem, file=clip.name, analyzed=False, edits=edits,
@@ -180,7 +190,7 @@ class Project:
                 summary=dict(clips=len(clips), pieces=len(on),
                              seconds=round(sum(s["dur"] for s in on), 1),
                              exported=sum(s["exported"] for s in on),
-                             markers=sum(len(c["markers"]) for c in clips)),
+                             markers=sum(not m.get("off") for c in clips for m in c["markers"])),
                 clips=clips)
             if save:
                 self.save()

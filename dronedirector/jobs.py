@@ -58,10 +58,15 @@ class Job:
 def scan(job, project, proxies=True, force=False):
     """Motion analysis of new clips and player proxies, then recompute the plan."""
     clips = project.clips()
+    for c in clips:                   # caches of an older analysis version
+        for f in project.cache_file(c).parent.glob(f"{c.stem}.*npz"):
+            if f != project.cache_file(c):
+                f.unlink()
     todo = [c for c in clips if force or not project.cache_file(c).exists()]
     ptodo = [c for c in clips if proxies and not project.proxy_file(c).exists()]
     job.total, job.unit = len(todo) + len(ptodo), "clips"
-    job.say(f"motion analysis: {len(clips)} clips, {len(todo)} new; player proxies: {len(ptodo)}")
+    job.say(f"motion analysis: {len(clips)} clips, {len(todo)} {'to re-analyze' if force else 'new'}; "
+            f"player proxies: {len(ptodo)}")
 
     def one_analysis(c):
         sec = analyze.analyze(c, project.cache_file(c), force=force)

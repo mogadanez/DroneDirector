@@ -73,8 +73,8 @@
     <dd>A piece longer than <code>max_len</code> is cut into equal parts. Allowing this marker keeps that piece
       whole.</dd>
     <dt><i class="t-drift"></i>Gradual drift</dt>
-    <dd>Only when <code>drift</code> or <code>speed_drift</code> is above 0: cuts when direction or speed has slowly
-      wandered away from how the piece started. Off by default.</dd>
+    <dd>Cuts when direction or speed has slowly wandered away from how the piece started. Off by default: tick
+      <b>Gradual drift</b> in the top bar to use it.</dd>
   </dl>
   <p>A marker with a <b>dashed outline</b> is allowed: it is shown, but it does not cut.</p>
   <p><b>Units.</b> Speeds are in <b>% frame/s</b>: how much of the frame width the picture moves per second.
@@ -126,6 +126,12 @@
   <h3>Params</h3>
   <p>Changed params are highlighted in the top bar; press Enter or leave the field to recompute. "Default params"
     resets them. Values in brackets are the current ones.</p>
+  <p><b>A preset for one clip:</b> click the clip's name and pick Strict, Balanced or Lenient under "Preset for this
+    clip". It replaces the detector thresholds for that clip only; length params and the detector checkboxes stay
+    the folder's. "Folder" goes back to the bar at the top. A clip with its own preset shows its name under the clip
+    number.</p>
+  <p>The <b>checkbox</b> in the title of Jerks, Motion change, Speed and Gradual drift switches that detector on
+    or off. When it is off the group is grey, its markers stay on the timeline but faded, and they do not cut.</p>
   <p><b>Presets</b> set all detector thresholds at once (jerks, motion change, speed jump); length params
     and gradual drift stay as they are. The active preset is highlighted; after you change a single threshold
     none is.</p>
@@ -214,7 +220,13 @@
     <li><b>jobs</b> is how many pieces are encoded at once.</li>
     <li><b>Open…</b> (top right) or a click on the folder path goes back to the start screen to open another
       folder.</li>
-    <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies.</li>
+    <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies. Clips already
+      analyzed are not touched, so it is quick.</li>
+    <li><b>Re-analyze all</b> measures the camera motion of every clip again from scratch (about 0.1 s of work per
+      second of video). Needed only after an update that changes the analysis (the app then does it by itself
+      when the folder opens) or if markers look wrong. Params, edits and player proxies stay.</li>
+    <li><b>Reset edits</b> (under the params) removes every manual edit in the folder: allowed markers, manual
+      pieces, excluded pieces and clip presets. The number on it is how many there are.</li>
   </ul>
 </section>
 

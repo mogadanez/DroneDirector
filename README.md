@@ -135,7 +135,8 @@ markers and pieces. Command-line flags override the plan's params; `--reset` sta
 ## Moderation page
 
 - Top: cutting params (changed ones are highlighted; Enter or leaving the field recomputes),
-  export settings, "Export N pieces" and "Rescan folder" (new clips) buttons, progress.
+  export settings, "Export N pieces", "Rescan folder" (new clips), "Re-analyze all" (every clip from
+  scratch) and "Reset edits" (all allowed markers, manual and excluded pieces) buttons, progress.
 - Left: one row per clip with ▶, a timeline with the speed curve, detector markers (jerk, motion
   change, speed jump, tracking lost, length split) and pieces (to export, manual, short, do not
   export, ✓ exported). Clicking an empty spot seeks the player.
