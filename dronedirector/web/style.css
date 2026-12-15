@@ -69,14 +69,14 @@ main { flex: 1; display: flex; min-height: 0; }
 .row .name b { display: block; font-size: 14px; }
 .row .name small { color: var(--muted); display: block; font-size: 11px; }
 .row.empty .name b { color: var(--muted); }
-.track { position: relative; flex: 1; height: 58px; background: var(--panel); border-radius: 4px; cursor: crosshair;
+.track { --top: 14px; position: relative; flex: 1; height: calc(var(--top) + 44px); background: var(--panel); border-radius: 4px; cursor: crosshair;
   margin-right: 4px; }
-.track svg.curve { position: absolute; left: 0; right: 0; top: 14px; height: 30px; width: 100%; pointer-events: none; }
+.track svg.curve { position: absolute; left: 0; right: 0; top: var(--top); height: 30px; width: 100%; pointer-events: none; }
 .track svg.curve path { fill: none; stroke: #49505a; stroke-width: 1.2; vector-effect: non-scaling-stroke; }
-.band { position: absolute; top: 0; height: 44px; pointer-events: none; opacity: .13; min-width: 2px; }
-.mk { position: absolute; top: 1px; height: 11px; border-radius: 2px; min-width: 4px; cursor: pointer; }
+.band { position: absolute; top: 0; height: calc(var(--top) + 30px); pointer-events: none; opacity: .13; min-width: 2px; }
+.mk { position: absolute; top: 1px; height: 9px; border-radius: 2px; min-width: 4px; cursor: pointer; }
 .mk:hover { filter: brightness(1.3); outline: 1px solid #fff; }
-.mk.allowed { background: transparent !important; border: 1.5px dashed; height: 11px; }
+.mk.allowed { background: transparent !important; border: 1.5px dashed; }
 .mk.sel { outline: 2px solid #fff; z-index: 3; }
 .t-jerk { background: var(--jerk); border-color: var(--jerk); color: var(--jerk); }
 .t-change { background: var(--change); border-color: var(--change); color: var(--change); }
@@ -84,7 +84,7 @@ main { flex: 1; display: flex; min-height: 0; }
 .t-lost { background: var(--lost); border-color: var(--lost); color: var(--lost); }
 .t-split { background: var(--split); border-color: var(--split); color: var(--split); }
 .t-drift { background: var(--drift); border-color: var(--drift); color: var(--drift); }
-.seg { position: absolute; top: 16px; height: 26px; border-radius: 4px; cursor: pointer; overflow: hidden;
+.seg { position: absolute; top: calc(var(--top) + 2px); height: 26px; border-radius: 4px; cursor: pointer; overflow: hidden;
   font-size: 11px; color: #fff; display: flex; align-items: center; justify-content: center; white-space: nowrap; z-index: 1; }
 .seg.ok { background: var(--ok); }
 .seg.pinned { background: var(--pin); }
@@ -98,6 +98,8 @@ main { flex: 1; display: flex; min-height: 0; }
 .ticks { position: absolute; left: 0; right: 0; bottom: 0; height: 13px; pointer-events: none; }
 .ticks span { position: absolute; font-size: 10px; color: #6b737d; transform: translateX(-50%); }
 .ticks span::before { content: ""; position: absolute; left: 50%; top: -3px; height: 3px; border-left: 1px solid #4a515b; }
-.playhead { position: absolute; top: 0; height: 44px; width: 0; border-left: 2px solid #fff; pointer-events: none; z-index: 4; }
+.playhead { position: absolute; top: 0; height: calc(var(--top) + 30px); width: 0; border-left: 2px solid #fff; pointer-events: none; z-index: 4; }
 #toast { position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); background: #a33; color: #fff;
   padding: 8px 14px; border-radius: 6px; z-index: 10; max-width: 70vw; }
+#info .nav { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
+#info .nav button { padding: 1px 10px; font-size: 14px; line-height: 1.2; }

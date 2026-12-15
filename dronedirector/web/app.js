@@ -108,6 +108,35 @@ function curvePath(clip) {
 }
 function tickStep(d) { return d <= 20 ? 2 : d <= 45 ? 5 : d <= 120 ? 10 : 30; }
 
+// overlapping markers are stacked: each goes to the first lane where it fits
+const LANE = 10;
+function markerLanes(clip) {
+  const pad = clip.duration * 0.006;           // markers have a min visual width
+  const ends = [], lane = {};
+  for (const m of [...clip.markers].sort((a, b) => a.start - b.start || a.end - b.end)) {
+    const end = Math.max(m.end, m.start + pad);
+    let i = ends.findIndex((e) => e + pad <= m.start);
+    if (i < 0) { i = ends.length; ends.push(end); } else ends[i] = end;
+    lane[m.id] = i;
+  }
+  return { lane, n: Math.max(1, ends.length) };
+}
+
+// all markers in timeline order (clip order, then time): for the ‹ › arrows
+function allMarkers() {
+  return S.plan.clips.flatMap((c) => [...c.markers].sort((a, b) => a.start - b.start).map((m) => ({ clip: c, m })));
+}
+function stepMarker(dir) {
+  if (!S.sel || S.sel.kind !== "mk") return;
+  const list = allMarkers();
+  const i = list.findIndex((x) => x.clip.stem === S.sel.stem && x.m.id === S.sel.id);
+  const next = list[i + dir];
+  if (!next) return;
+  selectMarker(next.clip, next.m, true);
+  const row = document.querySelector(`.row[data-stem="${next.clip.stem}"]`);
+  if (row) row.scrollIntoView({ block: "nearest" });
+}
+
 function renderRows() {
   const box = $("#rows"); box.innerHTML = "";
   for (const clip of S.plan.clips) box.append(renderRow(clip));
@@ -135,12 +164,14 @@ function renderRow(clip) {
   svg.setAttribute("class", "curve"); svg.setAttribute("viewBox", "0 0 1000 30"); svg.setAttribute("preserveAspectRatio", "none");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path"); path.setAttribute("d", curvePath(clip));
   svg.append(path); track.append(svg);
+  const { lane, n } = markerLanes(clip);
+  track.style.setProperty("--top", `${n * LANE + 4}px`);
   for (const m of clip.markers) {
     const w = Math.max(m.end - m.start, 0.05);
     if (!m.allowed) track.append(h("div", { class: `band t-${m.type}`, style: { left: pc(m.start, clip), width: pc(w, clip) } }));
     const sel = S.sel && S.sel.kind === "mk" && S.sel.stem === clip.stem && S.sel.id === m.id;
     track.append(h("div", { class: `mk t-${m.type} ${m.allowed ? "allowed" : ""} ${sel ? "sel" : ""}`,
-      style: { left: pc(m.start, clip), width: pc(w, clip) },
+      style: { left: pc(m.start, clip), width: pc(w, clip), top: `${1 + lane[m.id] * LANE}px` },
       title: `${typeName(m.type)} ${fmtT(m.start)}–${fmtT(m.end)} s${m.allowed ? " (allowed)" : ""}`,
       onclick: (ev) => { ev.stopPropagation(); selectMarker(clip, m, true); } }));
   }
@@ -333,6 +364,14 @@ function fmtMarkerValue(m) {
 }
 function infoMarker(box, clip, m) {
   const T = S.meta.types[m.type] || {};
+  const list = allMarkers();
+  const gi = list.findIndex((x) => x.clip.stem === clip.stem && x.m.id === m.id);
+  const inClip = [...clip.markers].sort((a, b) => a.start - b.start);
+  const ci = inClip.findIndex((x) => x.id === m.id);
+  box.append(h("div", { class: "nav" },
+    h("button", { title: "Previous marker ([)", disabled: gi <= 0, onclick: () => stepMarker(-1) }, "‹"),
+    h("button", { title: "Next marker (])", disabled: gi < 0 || gi >= list.length - 1, onclick: () => stepMarker(1) }, "›"),
+    h("span", {}, `marker ${ci + 1} of ${inClip.length} in this clip · ${gi + 1} of ${list.length} overall`)));
   box.append(h("h3", {}, h("span", { class: `dot t-${m.type}` }), `${T.name} · ${fmtT(m.start)}–${fmtT(m.end)} s`,
     m.allowed ? h("span", { class: "badge allowed" }, "allowed: does not cut") : ""));
   box.append(h("p", {}, T.about || ""));
@@ -457,6 +496,8 @@ document.addEventListener("keydown", (ev) => {
   else if (ev.code === "ArrowLeft" || ev.code === "ArrowRight") {
     ev.preventDefault();
     video.currentTime = Math.max(0, video.currentTime + (ev.code === "ArrowLeft" ? -1 : 1) * (ev.shiftKey ? 5 : 1));
+  } else if (ev.code === "BracketLeft" || ev.code === "BracketRight") {
+    stepMarker(ev.code === "BracketLeft" ? -1 : 1);
   } else if ((ev.code === "KeyI" || ev.code === "KeyO") && S.sel && S.sel.kind === "seg" && S.sel.stem === S.stem) {
     const clip = byStem(S.stem), s = clip.segments.find((x) => x.id === S.sel.id); if (!s) return;
     const t = Math.round(video.currentTime * 100) / 100;

@@ -15,7 +15,7 @@ import numpy as np
 
 DEFAULTS = dict(
     min_len=8.0,
-    max_len=40.0,
+    max_len=58.0,
     trim=0.25,
     jerk=0.020,
     jerk_rel=0.12,
