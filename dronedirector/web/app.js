@@ -157,9 +157,12 @@ function renderRows() {
   const box = $("#rows"), side = $("#side");
   const old = S.stem && document.querySelector(`.row[data-stem="${S.stem}"]`);
   const anchor = old ? old.getBoundingClientRect().top : null;
+  const left = $("#left"), scroll = left.scrollTop;
+  S.trackW = trackWidth();                       // measure before the rows are replaced
   if (side.parentElement === box) moveEl($("main"), side, null);   // keep the player alive
-  box.innerHTML = "";
-  for (const clip of S.plan.clips) box.append(renderRow(clip));
+  // build off-document and swap in one go: no layout with an empty list, so no scroll reset
+  box.replaceChildren(...S.plan.clips.map(renderRow));
+  if (left.scrollTop !== scroll) left.scrollTop = scroll;
   placeSide(anchor);
   updatePlayhead();
 }
@@ -226,7 +229,7 @@ function renderRow(clip) {
   }
   for (const s of clip.segments) track.append(renderSeg(clip, s, track));
   const ticks = h("div", { class: "ticks" });
-  const st = tickStep(clip.duration, trackWidth());
+  const st = tickStep(clip.duration, S.trackW || trackWidth());
   for (let t = st; t < clip.duration - st * 0.4; t += st) ticks.append(h("span", { style: { left: pc(t, clip) } }, t));
   track.append(ticks);
   track.append(h("div", { class: "playhead", hidden: S.stem !== clip.stem }));
