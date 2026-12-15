@@ -38,7 +38,7 @@ class App:
                     presets=segment.PRESETS, preset_info=segment.PRESET_INFO,
                     codecs=export.CODECS, gui=self.gui,
                     plan_path=str(pr.plan_path) if pr else None, out=str(pr.out) if pr else None,
-                    ffmpeg=ffbin.FFMPEG)
+                    ffmpeg=ffbin.FFMPEG, home=str(Path.home()))
 
     def need(self):
         if not self.project:

@@ -10,7 +10,7 @@ Cutting decisions can be reviewed and fixed on the **moderation page**: per-clip
 markers, a video player, a marker whitelist, draggable piece bounds, params, recompute and export
 right from the page.
 
-![DroneDirector moderation page](docs/screenshot.jpg)
+![DroneDirector: presets and allowing a marker on the moderation page](docs/demo.gif)
 
 ## Mac app (Apple Silicon)
 

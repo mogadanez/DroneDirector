@@ -94,7 +94,7 @@ function buildParams() {
 }
 function renderHeader() {
   const p = S.plan, s = p.summary;
-  $("#folder").textContent = p.folder;
+  $("#folder").textContent = tilde(p.folder);
   $("#summary").innerHTML = `<b>${s.clips}</b> clips · <b>${s.pieces}</b> pieces · <b>${fmtDur(s.seconds)}</b> of video · ${s.exported} exported · ${s.markers} markers`;
   let changed = 0;
   for (const k of Object.keys(S.meta.params)) {
@@ -115,12 +115,12 @@ function renderHeader() {
   const ec = editCounts(), edits = ec.allow + ec.pinned + ec.excluded + ec.preset;
   $("#btnResetEdits").disabled = !edits;
   $("#btnResetEdits").textContent = edits ? `Reset edits (${edits})` : "Reset edits";
-  $("#changed").textContent = changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`;
+  $("#changed").textContent = tilde(changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`);
   for (const id of ["codec", "bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
   const todo = p.clips.flatMap((c) => c.segments).filter((x) => x.enabled && !x.exported);
   const todoSec = todo.reduce((a, x) => a + x.dur, 0);
   $("#btnExport").textContent = todo.length ? `Export ${todo.length} piece${todo.length === 1 ? "" : "s"} (${fmtDur(todoSec)})` : "All exported";
-  $("#btnExport").title = `To ${S.meta.out}. Pieces already exported with the same bounds are skipped, stale ones are deleted.`;
+  $("#btnExport").title = `To ${tilde(S.meta.out)}. Pieces already exported with the same bounds are skipped, stale ones are deleted.`;
 }
 
 function renderLegend() {
@@ -571,12 +571,17 @@ function setJob(job) {
   const bar = $("#jobbar");
   if (job.total > 0) { bar.max = job.total; bar.value = job.done; } else bar.removeAttribute("value");
   const what = job.kind === "export" ? "Export" : "Analysis";
-  $("#jobtext").textContent = running ? `${what}: ${job.status}` : `${what} ${job.error ? "failed: " + job.error : "finished"} in ${fmtDur(job.elapsed)}. ${job.status}`;
-  $("#jobtext").title = (job.log || []).join("\n");
+  $("#jobtext").textContent = tilde(running ? `${what}: ${job.status}` : `${what} ${job.error ? "failed: " + job.error : "finished"} in ${fmtDur(job.elapsed)}. ${job.status}`);
+  $("#jobtext").title = tilde((job.log || []).join("\n"));
   bar.hidden = !running;
   clearTimeout(pollTm);
   if (running) pollTm = setTimeout(async () => { try { setJob(await api("/api/job")); } catch (e) { toast(e.message); } }, 1000);
   else if (wasRunning) api("/api/plan").then(setPayload);
+}
+// paths are shown with the home folder as ~ (no user name on screen or in screenshots)
+function tilde(text) {
+  const hm = S.meta && S.meta.home;
+  return hm && text ? String(text).split(hm + "/").join("~/").split(hm).join("~") : text;
 }
 function activePreset() {     // the folder's preset, or null for custom thresholds
   return Object.keys(S.meta.presets).find((name) =>
@@ -686,7 +691,7 @@ function renderStart() {
   for (const r of list) {
     const info = !r.exists ? "folder not found" : `${r.clips} clip${r.clips === 1 ? "" : "s"}${r.plan ? " · has a plan" : ""} · opened ${fmtDate(r.opened)}`;
     box.append(h("div", { class: `recent ${r.exists ? "" : "gone"}`, title: r.folder, onclick: () => r.exists && openFolder(r.folder) },
-      h("div", { class: "rname" }, h("b", {}, r.name), h("small", {}, r.folder), h("small", {}, info)),
+      h("div", { class: "rname" }, h("b", {}, r.name), h("small", {}, tilde(r.folder)), h("small", {}, info)),
       h("button", { class: "small", title: "Remove from the list", onclick: async (ev) => {
         ev.stopPropagation();
         S.recent = (await api("/api/recent/remove", { folder: r.folder })).recent; renderStart();
