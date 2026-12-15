@@ -6,8 +6,11 @@
 #   NOTARY_PROFILE=dronedirector scripts/build_app.sh
 #                                              signed, notarized and stapled: runs anywhere
 #
-# NOTARY_PROFILE is a keychain profile made once with
-#   xcrun notarytool store-credentials dronedirector --apple-id <id> --team-id <TEAMID>
+# Notarization credentials, either:
+#   NOTARY_PROFILE  a keychain profile made once with
+#                   xcrun notarytool store-credentials dronedirector \
+#                     --key AuthKey_XXXX.p8 --key-id XXXX --issuer <issuer uuid>
+#   or, without a keychain (CI): NOTARY_KEY (path to the .p8), NOTARY_KEY_ID, NOTARY_ISSUER
 set -euo pipefail
 ROOT=${0:A:h:h}
 cd $ROOT
@@ -44,8 +47,21 @@ cp -R $APP $STAGE/ && ln -s /Applications $STAGE/Applications
 hdiutil create -quiet -volname "DroneDirector $VER" -srcfolder $STAGE -ov -format UDZO $DMG
 [[ -n ${CODESIGN_IDENTITY:-} ]] && codesign --force --timestamp -s "$CODESIGN_IDENTITY" $DMG
 
+NOTARY=()
 if [[ -n ${NOTARY_PROFILE:-} ]]; then
-  xcrun notarytool submit $DMG --keychain-profile $NOTARY_PROFILE --wait
+  NOTARY=(--keychain-profile $NOTARY_PROFILE)
+elif [[ -n ${NOTARY_KEY:-} ]]; then
+  NOTARY=(--key $NOTARY_KEY --key-id $NOTARY_KEY_ID --issuer $NOTARY_ISSUER)
+fi
+if (( ${#NOTARY} )); then
+  [[ -n ${CODESIGN_IDENTITY:-} ]] || { echo "notarization needs CODESIGN_IDENTITY"; exit 1; }
+  OUT=$(xcrun notarytool submit $DMG "${NOTARY[@]}" --wait --output-format json)
+  echo $OUT
+  if [[ $OUT != *'"status":"Accepted"'* ]]; then
+    ID=$(echo $OUT | sed -nE 's/.*"id":"([^"]+)".*/\1/p')
+    [[ -n $ID ]] && xcrun notarytool log $ID "${NOTARY[@]}"
+    echo "notarization failed"; exit 1
+  fi
   xcrun stapler staple $DMG
   xcrun stapler staple $APP
 fi
