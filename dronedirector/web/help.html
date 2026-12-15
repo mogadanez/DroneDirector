@@ -1,0 +1,207 @@
+<div class="help-head">
+  <h2>How DroneDirector works</h2>
+  <button id="helpClose" title="Close (Esc)">×</button>
+</div>
+
+<nav class="help-toc">
+  <a href="#h-idea">The idea</a> · <a href="#h-timeline">Reading a timeline</a> · <a href="#h-markers">Markers</a> ·
+  <a href="#h-pieces">Pieces</a> · <a href="#h-thresholds">How thresholds work</a> · <a href="#h-params">Params</a> ·
+  <a href="#h-moderate">Moderating</a> · <a href="#h-plan">The plan file</a> · <a href="#h-export">Export</a> ·
+  <a href="#h-keys">Keys</a>
+</nav>
+
+<section id="h-idea">
+  <h3>The idea</h3>
+  <p>Stock sites buy single shots, not edits. DroneDirector takes every raw clip in the folder and finds the
+    stretches where the camera does <b>one smooth thing</b>: a steady fly-forward, a slow orbit, a clean reveal.
+    Each such stretch becomes a <b>piece</b>, exported as its own graded file. Nothing is stitched together.</p>
+  <ol>
+    <li><b>Analysis.</b> Optical flow measures, frame by frame, how the picture moves: sideways, up and down,
+      rotation, zoom. This runs once per clip and is cached.</li>
+    <li><b>Detectors.</b> They look for places where the shot stops being "one smooth thing": a shake, a turn,
+      a sudden speed change, a moment with nothing to track. Each such place is a <b>marker</b>.</li>
+    <li><b>Cutting.</b> Markers are cuts. What lies between them is a candidate piece; too-short ones are
+      dropped, too-long ones are split.</li>
+    <li><b>Moderation</b> (this page). You check the decisions, allow markers you disagree with, move bounds,
+      add or remove pieces.</li>
+    <li><b>Export.</b> Every enabled piece is graded from HLG to Rec.709 and written as HEVC 10-bit.</li>
+  </ol>
+</section>
+
+<section id="h-timeline">
+  <h3>Reading a timeline</h3>
+  <p>One row per clip. The row is the whole clip from start (left) to end (right); every row has its own scale.</p>
+  <dl>
+    <dt>▶ and the name</dt>
+    <dd>▶ plays the clip from the start. Under the clip number: time it was shot, duration, how many pieces will be
+      exported and how many seconds they add up to. Clicking the name shows clip info on the right.</dd>
+    <dt>Grey curve</dt>
+    <dd>Camera speed over time: the higher the line, the faster the picture moves. Speed changes are easy to spot
+      here.</dd>
+    <dt>Coloured blocks on top</dt>
+    <dd>Markers. Overlapping markers are stacked in rows, one above the other. A faint coloured band runs down
+      from every marker that cuts, so you can see which pieces it touches.</dd>
+    <dt>Bars below</dt>
+    <dd>Pieces (see <a href="#h-pieces">Pieces</a>).</dd>
+    <dt>White vertical line</dt>
+    <dd>Player position in the clip that is open in the player.</dd>
+    <dt>Clicking an empty spot</dt>
+    <dd>Opens that clip in the player at that moment.</dd>
+  </dl>
+</section>
+
+<section id="h-markers">
+  <h3>Markers</h3>
+  <p>A marker is a place where a detector decided the shot is not smooth. Click one to see its numbers, which
+    params control it and what would change if you allowed it.</p>
+  <dl class="types">
+    <dt><i class="t-jerk"></i>Jerk</dt>
+    <dd>The picture shakes or bumps: fast small oscillation on top of the smooth motion. Typical causes: wind,
+      a touch on the sticks, the gimbal catching up, propeller vibration on a fast pass.</dd>
+    <dt><i class="t-change"></i>Motion change</dt>
+    <dd>The camera starts doing something else within about a second: turns, starts or stops climbing, switches
+      from flying forward to sideways, starts an orbit. Gentle changes over many seconds are not cut.</dd>
+    <dt><i class="t-speed"></i>Speed jump</dt>
+    <dd>Same direction, but speed rises or falls by more than <code>speed_jump</code> times within two seconds:
+      braking, accelerating, "slow, then fast". Acceleration in the first and braking in the last
+      <code>speed_edge</code> seconds of a recording are ignored, since every take starts and ends that way.</dd>
+    <dt><i class="t-lost"></i>Tracking lost</dt>
+    <dd>For over half a second there was nothing to lock onto (open water, clear sky, fog, heavy blur), so the
+      motion is unknown. Shorter gaps are filled in and do not cut.</dd>
+    <dt><i class="t-split"></i>Length split</dt>
+    <dd>A piece longer than <code>max_len</code> is cut into equal parts. Allowing this marker keeps that piece
+      whole.</dd>
+    <dt><i class="t-drift"></i>Gradual drift</dt>
+    <dd>Only when <code>drift</code> or <code>speed_drift</code> is above 0: cuts when direction or speed has slowly
+      wandered away from how the piece started. Off by default.</dd>
+  </dl>
+  <p>A marker with a <b>dashed outline</b> is allowed: it is shown, but it does not cut.</p>
+  <p><b>Units.</b> Speeds are in <b>% frame/s</b>: how much of the frame width the picture moves per second.
+    10 % frame/s means a point crosses a tenth of the frame in one second. For a speed jump the value is a ratio,
+    e.g. ×2.4 means speed changed 2.4 times.</p>
+</section>
+
+<section id="h-pieces">
+  <h3>Pieces</h3>
+  <dl class="pieces">
+    <dt><i style="background:var(--ok)"></i>Blue</dt>
+    <dd>Will be exported. The label shows start–end in seconds.</dd>
+    <dt><i style="background:var(--pin)"></i>Green, ✎</dt>
+    <dd>Manual: you moved its bounds, took a short piece anyway or added one. Manual pieces are kept exactly as they
+      are when params change and the plan is recomputed.</dd>
+    <dt><i class="seg short"></i>Hatched grey</dt>
+    <dd>Short: a clean stretch, but shorter than <code>min_len</code>, so it is not exported. Often this is exactly
+      why a clip got no pieces: markers left only short gaps.</dd>
+    <dt><i style="border:1.5px dashed var(--ok)"></i>Dashed outline</dt>
+    <dd>You switched it off with "Do not export".</dd>
+    <dt>✓</dt>
+    <dd>Already exported with exactly these bounds. A preview strip appears in the piece info.</dd>
+  </dl>
+  <p>Exported files are named after the clip: <code>DJI_…_0452_01.mp4</code>, <code>_02</code>… in time order.
+    Turning a piece on or off renumbers the pieces after it.</p>
+</section>
+
+<section id="h-thresholds">
+  <h3>How thresholds work</h3>
+  <p>Most detectors have an <b>absolute</b> threshold and a <b>share of speed</b>. They do not add up: at every
+    moment the threshold is <b>whichever is larger</b>.</p>
+  <p class="formula">threshold = max( absolute ; share × current speed )</p>
+  <p>The absolute part guards slow shots, where speed is near zero. The share part takes over on fast shots,
+    where natural wobble and parallax grow with speed and would otherwise cut everything.</p>
+  <p><b>Example.</b> <code>change = 0.04</code>, <code>change_rel = 0.6</code>, the camera moves at 8.4 % frame/s:
+    0.6 × 8.4 = 5.05 is larger than 4.0, so the threshold is 5.05 % frame/s. A change of 9.21 is ×1.82 above it
+    and cuts. To let it pass you would need <code>change_rel</code> above about 1.1, or <code>change</code> above the
+    largest value inside the marker.</p>
+  <p><b>Jerk</b> uses two such pairs: a jerk must beat <i>max(jerk ; jerk_rel × speed)</i> or stand out as a spike,
+    <i>max(spike_min ; spike × the jerk level of the surrounding 5 s)</i>; whichever is easier to beat counts. On a calm shot the spike part is the lower one, so a sudden bump is
+    caught even when it stays below the absolute threshold; on a steadily wobbly shot the spike part rises with
+    the background and only the absolute part can cut.</p>
+  <p><b>Rule of thumb.</b> Change params when a detector is wrong across many clips. If you disagree with one
+    spot, allow that marker instead: nothing else changes. When several markers overlap, each of them cuts on
+    its own; you need to allow all of them.</p>
+</section>
+
+<section id="h-params">
+  <h3>Params</h3>
+  <p>Changed params are highlighted in the top bar; press Enter or leave the field to recompute. "Default params"
+    resets them. Values in brackets are the current ones.</p>
+  <table class="ptable">
+    <tr><th>Param</th><th>What it does</th><th>Raise it to…</th></tr>
+    <tr><td>min length <span data-p="min_len"></span></td><td>Shortest piece that is exported, seconds.</td><td>get fewer, longer pieces</td></tr>
+    <tr><td>max length <span data-p="max_len"></span></td><td>Longer pieces are split into equal parts. 0 turns splitting off.</td><td>split less often</td></tr>
+    <tr><td>margin <span data-p="trim"></span></td><td>Seconds kept away from a marker on each side of a piece.</td><td>stay further from bad spots</td></tr>
+    <tr><td>jerk threshold <span data-p="jerk"></span></td><td>Absolute shake level that counts as a jerk (frame widths/s).</td><td>tolerate more shake on slow shots</td></tr>
+    <tr><td>jerk share of speed <span data-p="jerk_rel"></span></td><td>Shake allowed as a share of current speed.</td><td>tolerate more shake on fast shots</td></tr>
+    <tr><td>spike × <span data-p="spike"></span></td><td>How far above the surrounding 5 s a bump must stand out.</td><td>ignore all but strong bumps</td></tr>
+    <tr><td>spike min <span data-p="spike_min"></span></td><td>A spike must also be at least this strong.</td><td>ignore small bumps on very calm shots</td></tr>
+    <tr><td>change threshold <span data-p="change"></span></td><td>Absolute motion change within 1 s that cuts (frame widths/s).</td><td>allow sharper turns on slow shots</td></tr>
+    <tr><td>change share of speed <span data-p="change_rel"></span></td><td>Motion change allowed as a share of current speed.</td><td>allow sharper turns on fast shots</td></tr>
+    <tr><td>speed jump × <span data-p="speed_jump"></span></td><td>Speed changing by more than this many times within 2 s cuts.</td><td>keep braking / speeding up inside pieces</td></tr>
+    <tr><td>speed zero <span data-p="speed_eps"></span></td><td>Speed treated as "almost standing", so hovering does not produce huge ratios.</td><td>calm down jumps on near-static shots</td></tr>
+    <tr><td>speed edge <span data-p="speed_edge"></span></td><td>Seconds at the start and end of a recording where speed jumps are ignored.</td><td>ignore longer take-off / landing ramps</td></tr>
+    <tr><td>drift direction <span data-p="drift"></span></td><td>0 = off. Above 0: cut when direction slowly drifts by more than this.</td><td>(lower it to cut on slow turns)</td></tr>
+    <tr><td>drift share <span data-p="drift_rel"></span></td><td>…or by this share of speed (about 25° at 0.45).</td><td>allow wider slow turns</td></tr>
+    <tr><td>drift speed × <span data-p="speed_drift"></span></td><td>0 = off. Above 0: cut when speed slowly drifts by more than this many times.</td><td>allow bigger slow speed changes</td></tr>
+  </table>
+</section>
+
+<section id="h-moderate">
+  <h3>Moderating</h3>
+  <dl>
+    <dt>Allow a marker</dt>
+    <dd>Click the marker, read "If allowed:" (which piece would appear or grow), then "Allow marker". Only that
+      marker stops cutting; thresholds stay the same for everything else. The allowance is tied to the spot and
+      the marker type, so it survives recomputing with other params. "Cut here again" undoes it.</dd>
+    <dt>Move bounds</dt>
+    <dd>Drag a piece edge on the timeline (the player shows the frame at the edge while you drag), type exact
+      seconds in the piece info, or play to the right frame and press I (start) / O (end). The piece becomes
+      manual.</dd>
+    <dt>Take a short piece</dt>
+    <dd>Click a hatched piece, then "Take it anyway".</dd>
+    <dt>Add a piece</dt>
+    <dd>Click the clip name, play to where it should start, then "+ 10 s piece from current frame"; adjust the
+      edges afterwards.</dd>
+    <dt>Drop a piece</dt>
+    <dd>"Do not export" on an auto piece. On a manual piece, "Back to auto bounds" removes your version.</dd>
+    <dt>Undo everything in a clip</dt>
+    <dd>Clip info → "Reset clip edits".</dd>
+    <dt>Step through markers</dt>
+    <dd>‹ › in the marker info, or the [ ] keys, go through all markers in timeline order, across clips.</dd>
+  </dl>
+</section>
+
+<section id="h-plan">
+  <h3>The plan file</h3>
+  <p>Everything (params, export settings, allowed markers, manual bounds, switched-off pieces) is saved on every
+    change to <code>dronedirector.json</code> in the footage folder, together with the computed markers and pieces.
+    The path is shown under the params.</p>
+  <p>The file is also the input of the next run: <code>dd scan</code>, <code>dd ui</code>, <code>dd export</code> and
+    <code>dd cut</code> read it, keep your edits and recompute the rest. Command-line flags override its params;
+    <code>--reset</code> ignores it.</p>
+</section>
+
+<section id="h-export">
+  <h3>Export</h3>
+  <ul>
+    <li><b>Export N pieces</b> writes every enabled piece that is not exported yet to the <code>cuts</code> folder
+      next to the footage. Pieces already exported with the same bounds are skipped; files of pieces that are no
+      longer in the plan are deleted.</li>
+    <li><b>Color:</b> HLG → Rec.709 with a gentle per-piece auto exposure and white balance, baked into a LUT per piece.</li>
+    <li><b>Encoding:</b> HEVC 10-bit, Rec.709 tags, shooting time in the metadata, no audio. "auto" uses the
+      hardware encoder when the native ffmpeg is installed (about 1.3 min of work per minute of video), otherwise
+      x265 (about 10 min per minute).</li>
+    <li><b>bitrate</b> applies to the hardware encoder; <b>jobs</b> is how many pieces are encoded at once.</li>
+    <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies.</li>
+  </ul>
+</section>
+
+<section id="h-keys">
+  <h3>Keys</h3>
+  <table class="keys-table">
+    <tr><td><kbd>Space</kbd></td><td>play / pause</td></tr>
+    <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>back / forward 1 s (with <kbd>Shift</kbd>: 5 s)</td></tr>
+    <tr><td><kbd>I</kbd> <kbd>O</kbd></td><td>set the selected piece's start / end to the player position</td></tr>
+    <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next marker</td></tr>
+    <tr><td><kbd>?</kbd></td><td>open this help; <kbd>Esc</kbd> closes it</td></tr>
+  </table>
+</section>

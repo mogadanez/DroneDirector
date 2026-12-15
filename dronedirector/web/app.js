@@ -491,7 +491,10 @@ async function startJob(path, body) {
 
 // --- keys ------------------------------------------------------------------
 document.addEventListener("keydown", (ev) => {
+  if (ev.key === "Escape" && helpOpen()) { closeHelp(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (ev.key === "?") { ev.preventDefault(); helpOpen() ? closeHelp() : openHelp(); return; }
+  if (helpOpen()) return;
   if (ev.code === "Space") { ev.preventDefault(); if (video.paused) video.play().catch(() => {}); else video.pause(); }
   else if (ev.code === "ArrowLeft" || ev.code === "ArrowRight") {
     ev.preventDefault();
@@ -505,7 +508,32 @@ document.addEventListener("keydown", (ev) => {
   }
 });
 
-function render() { resolveSel(); renderHeader(); renderRows(); renderInfo(); }
+// --- help panel --------------------------------------------------------------
+let helpLoaded = false;
+function fillHelpParams() {
+  document.querySelectorAll("#help [data-p]").forEach((el) => { el.textContent = S.plan.params[el.dataset.p]; });
+}
+async function openHelp() {
+  const box = $("#help");
+  if (!helpLoaded) {
+    box.innerHTML = await (await fetch("/help.html?v=4")).text();
+    $("#helpClose").onclick = closeHelp;
+    box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
+      const a = ev.target.closest("a[href^='#']");
+      if (!a) return;
+      ev.preventDefault();
+      const t = box.querySelector(a.getAttribute("href"));
+      if (t) t.scrollIntoView({ behavior: "smooth", block: "start" });
+    });
+    helpLoaded = true;
+  }
+  fillHelpParams();
+  box.hidden = false; $("#helpShade").hidden = false;
+}
+function closeHelp() { $("#help").hidden = true; $("#helpShade").hidden = true; }
+const helpOpen = () => !$("#help").hidden;
+
+function render() { resolveSel(); renderHeader(); renderRows(); renderInfo(); if (helpLoaded) fillHelpParams(); }
 
 async function init() {
   const p = await api("/api/plan");
@@ -514,6 +542,8 @@ async function init() {
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
   $("#btnExport").onclick = () => startJob("/api/export", {});
   $("#btnScan").onclick = () => startJob("/api/scan", {});
+  $("#btnHelp").onclick = () => (helpOpen() ? closeHelp() : openHelp());
+  $("#helpShade").onclick = closeHelp;
   video.addEventListener("timeupdate", updatePlayhead);
   requestAnimationFrame(tick);
 }

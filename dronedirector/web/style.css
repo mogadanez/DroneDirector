@@ -103,3 +103,33 @@ main { flex: 1; display: flex; min-height: 0; }
   padding: 8px 14px; border-radius: 6px; z-index: 10; max-width: 70vw; }
 #info .nav { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; color: var(--muted); font-size: 12px; }
 #info .nav button { padding: 1px 10px; font-size: 14px; line-height: 1.2; }
+
+/* help */
+#btnHelp { width: 30px; height: 30px; border-radius: 50%; padding: 0; font-size: 17px; font-weight: 700;
+  background: var(--accent); border-color: var(--accent); color: #fff; }
+#helpShade { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 19; }
+#help { position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 92vw); z-index: 20; overflow-y: auto;
+  background: var(--panel); border-left: 1px solid var(--line); box-shadow: -12px 0 30px rgba(0,0,0,.45);
+  padding: 0 22px 40px; font-size: 13.5px; line-height: 1.55; }
+#help .help-head { position: sticky; top: 0; background: var(--panel); display: flex; align-items: center;
+  justify-content: space-between; padding: 14px 0 8px; border-bottom: 1px solid var(--line); z-index: 1; }
+#help h2 { margin: 0; font-size: 18px; }
+#help h3 { margin: 22px 0 6px; font-size: 15px; color: #fff; }
+#help #helpClose { font-size: 20px; line-height: 1; padding: 2px 10px; }
+#help .help-toc { margin: 10px 0 4px; color: var(--muted); font-size: 12.5px; }
+#help a { color: var(--accent); text-decoration: none; }
+#help a:hover { text-decoration: underline; }
+#help dt { font-weight: 600; margin-top: 8px; display: flex; align-items: center; gap: 7px; }
+#help dd { margin: 2px 0 0 0; color: #c6ccd3; }
+#help dl.types dd, #help dl.pieces dd { margin-left: 27px; }
+#help dt i { display: inline-block; width: 20px; height: 11px; border-radius: 2px; flex: none; }
+#help code { background: var(--panel2); padding: 0 4px; border-radius: 3px; font-size: 12.5px; }
+#help .formula { background: var(--panel2); border-radius: 6px; padding: 8px 12px; font-family: ui-monospace, Menlo, monospace; }
+#help table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+#help th { text-align: left; color: var(--muted); font-weight: 500; border-bottom: 1px solid var(--line); padding: 4px 6px; }
+#help td { border-bottom: 1px solid #2a2f36; padding: 4px 6px; vertical-align: top; }
+#help .ptable td:first-child { white-space: nowrap; }
+#help [data-p] { color: var(--muted); }
+#help [data-p]::before { content: "("; } #help [data-p]::after { content: ")"; }
+#help kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
+#help ol, #help ul { padding-left: 20px; }

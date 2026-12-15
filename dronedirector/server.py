@@ -95,7 +95,7 @@ def make_handler(app):
             try:
                 if p == "/":
                     return self.file(WEB / "index.html")
-                if p in ("/app.js", "/style.css"):
+                if p in ("/app.js", "/style.css", "/help.html"):
                     return self.file(WEB / p[1:])
                 if p == "/api/plan":
                     return self.send(200, app.payload())

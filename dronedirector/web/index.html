@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=3">
+<link rel="stylesheet" href="/style.css?v=4">
 </head>
 <body>
 <header id="top">
@@ -14,6 +14,7 @@
     <span id="summary"></span>
     <span class="spacer"></span>
     <button id="btnScan" title="Analyze new clips in the folder and make player proxies">Rescan folder</button>
+    <button id="btnHelp" title="Help: what is what (?)">?</button>
   </div>
   <div id="params"></div>
   <div class="bar">
@@ -43,7 +44,9 @@
       <p class="muted keys">Space: play/pause · ← →: ±1 s (Shift: ±5 s) · I / O: start / end of the selected piece at the player frame · [ ]: previous / next marker</p></div>
   </aside>
 </main>
+<div id="helpShade" hidden></div>
+<aside id="help" hidden></aside>
 <div id="toast" hidden></div>
-<script src="/app.js?v=3"></script>
+<script src="/app.js?v=4"></script>
 </body>
 </html>
