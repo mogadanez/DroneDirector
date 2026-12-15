@@ -574,7 +574,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=9")).text();
+    box.innerHTML = await (await fetch("/help.html?v=10")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -645,6 +645,13 @@ function renderShare() {
   $("#installId").textContent = t.install_id;
   $("#privacyLink").href = t.privacy;
   $("#btnFeedback2").hidden = !a.feedback;
+  $("#btnFeedback3").hidden = !a.feedback;
+  $("#btnSettings").hidden = !(a.usage || a.data || a.feedback);
+}
+function openSettings() {                 // the same options as on the start screen, in a dialog
+  $("#settingsBody").append($("#share"));
+  renderShare();
+  $("#settings").showModal();
 }
 async function setConsent(update) {
   try { S.tele = await api("/api/telemetry", update); } catch (e) { toast(e.message); }
@@ -681,6 +688,10 @@ function bindShare() {
   $("#showSample").onclick = (ev) => { ev.preventDefault(); showSample(); };
   $("#sampleClose").onclick = () => $("#sample").close();
   $("#btnFeedback2").onclick = openFeedback;
+  $("#btnFeedback3").onclick = openFeedback;
+  $("#btnSettings").onclick = openSettings;
+  $("#settingsClose").onclick = () => $("#settings").close();
+  $("#settings").addEventListener("close", () => $(".start-foot").before($("#share")));
   $("#fbCancel").onclick = () => $("#feedback").close();
   $("#fbSend").onclick = sendFeedback;
 }
@@ -696,7 +707,7 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 async function init() {
   const p = await api("/api/plan");
   S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry;
-  bindStart(); bindShare();
+  bindStart(); bindShare(); renderShare();
   if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });

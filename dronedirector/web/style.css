@@ -106,7 +106,7 @@ main { flex: 1; display: flex; min-height: 0; }
 #info .nav button { padding: 1px 10px; font-size: 14px; line-height: 1.2; }
 
 /* help */
-#btnHelp { width: 30px; height: 30px; border-radius: 50%; padding: 0; font-size: 17px; font-weight: 700;
+#btnHelp, #btnSettings { width: 30px; height: 30px; border-radius: 50%; padding: 0; font-size: 17px; font-weight: 700;
   background: var(--accent); border-color: var(--accent); color: #fff; }
 #helpShade { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 19; }
 #help { position: fixed; top: 0; right: 0; bottom: 0; width: min(680px, 92vw); z-index: 20; overflow-y: auto;
@@ -206,3 +206,7 @@ dialog h3 { margin: 0 0 6px; font-size: 16px; }
   overflow: auto; font-size: 11.5px; white-space: pre-wrap; }
 #help .help-foot { margin: 28px 0 10px; color: var(--muted); font-size: 12px; display: flex; gap: 12px; align-items: center; }
 #help .help-foot .powered a { color: var(--accent); }
+#btnSettings { font-weight: 400; }
+#settings #share { margin-top: 0; }
+#settings #share h3 { display: none; }
+#btnSettings { background: var(--panel2); border-color: var(--line); color: var(--text); }

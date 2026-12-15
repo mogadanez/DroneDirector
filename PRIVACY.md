@@ -1,7 +1,7 @@
 # Privacy
 
 DroneDirector works offline. Your video never leaves your computer, and nothing is sent anywhere unless
-you turn it on. The start screen (**Open…** in the toolbar) has two options, both **off by default**, and
+you turn it on. **⚙** in the toolbar (also on the start screen) has two options, both **off by default**, and
 **What exactly is sent** next to them shows the real data before you decide.
 
 ## Anonymous usage statistics and error reports
