@@ -29,6 +29,10 @@ The URL is not hardcoded in the app: it comes from the build secret `DD_UPLOAD_U
 | `401` | missing or wrong `X-DD-Key` |
 | `413` | body too large |
 | `429` | rate limit (the app keeps the upload and retries on the next start) |
+| `503` | the server has no upload key configured yet (the app retries later, like 429) |
+
+Retries resend the stored body byte for byte, so `upload_id` and `created` stay the same and a retry
+on a later day is still recognised as a duplicate (the date in the S3 key is the UTC day of `created`).
 
 Limits: gzip body ≤ 8 MB, decompressed ≤ 32 MB, ≤ 500 clips.
 
