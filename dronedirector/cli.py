@@ -1,7 +1,8 @@
 """DroneDirector: cut drone clips into homogeneous pieces for stock footage.
 
   dd scan [folder]     motion analysis + cutting -> <folder>/dronedirector.json (no export)
-  dd ui [folder]       moderation page: markers, whitelist, bounds, recompute, export
+  dd ui [folder]       moderation page in the browser (no folder: start screen to pick one)
+  dd app [folder]      the same page in a native window (needs pywebview)
   dd export [folder]   export pieces from the plan (including edits made on the page)
   dd cut [folder]      scan + export in one go
 
@@ -11,6 +12,7 @@ Command-line params override the plan's; --reset starts from scratch.
 """
 import argparse
 import sys
+from pathlib import Path
 
 from . import jobs, segment
 from .project import Project
@@ -33,9 +35,11 @@ def add_common(sp, params=False):
 def add_export(sp):
     sp.add_argument("--out", help="where to put pieces (default <folder>/cuts)")
     sp.add_argument("--jobs", type=int, help="parallel exports (3)")
-    sp.add_argument("--encoder", choices=["auto", "vt", "x265"], help="auto: hardware HEVC when available")
-    sp.add_argument("--bitrate", help="hardware HEVC bitrate (100M)")
-    sp.add_argument("--crf", type=int, help="x265 quality (16)")
+    sp.add_argument("--codec", choices=["h264", "hevc"], help="h264: H.264 8-bit (default), hevc: HEVC 10-bit")
+    sp.add_argument("--encoder", choices=["auto", "vt", "sw", "x265"],
+                    help="auto: hardware (VideoToolbox) when available, sw: x264 / x265")
+    sp.add_argument("--bitrate", help="hardware encoder bitrate (100M)")
+    sp.add_argument("--crf", type=int, help="x264 / x265 quality (16)")
     sp.add_argument("--force", action="store_true", help="re-export pieces that are already done")
 
 
@@ -46,7 +50,7 @@ def open_project(a):
     preset = segment.PRESETS.get(getattr(a, "preset", None) or "", {})
     if preset or any(v is not None for v in params.values()):
         upd["params"] = {**pr.params, **preset, **{k: v for k, v in params.items() if v is not None}}
-    ex = {k: getattr(a, k, None) for k in ("out", "jobs", "encoder", "bitrate", "crf")}
+    ex = {k: getattr(a, k, None) for k in ("out", "jobs", "codec", "encoder", "bitrate", "crf")}
     if any(v is not None for v in ex.values()):
         upd["export"] = {k: v for k, v in ex.items() if v is not None}
     if upd:
@@ -77,6 +81,8 @@ def main(argv=None):
     add_common(sp, params=True)
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--no-open", action="store_true", help="do not open the browser")
+    sp = sub.add_parser("app", help="moderation page in a native window")
+    sp.add_argument("folder", nargs="?", help="folder with clips (default: start screen)")
     sp = sub.add_parser("export", help="export from the plan")
     add_common(sp)
     add_export(sp)
@@ -86,6 +92,13 @@ def main(argv=None):
     sp.add_argument("--dry-run", action="store_true", help="only show the cuts")
     a = ap.parse_args(argv)
 
+    if a.cmd == "app":
+        from .gui import main as gui_main
+        return gui_main([a.folder] if a.folder else [])
+    if a.cmd == "ui" and a.folder == "." and not any(
+            f.suffix.lower() in (".mp4", ".mov") for f in Path(".").iterdir()):
+        from .server import serve
+        return serve(None, a.port, not a.no_open)     # start screen: pick a folder on the page
     pr = open_project(a)
     if not pr.clips():
         sys.exit(f"no clips found in {pr.folder}")

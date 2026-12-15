@@ -159,3 +159,22 @@ main { flex: 1; display: flex; min-height: 0; }
     contain: none; max-height: 55vh; }
   .row .name { width: 84px; }
 }
+
+/* start screen */
+#start { flex: 1; overflow-y: auto; display: flex; justify-content: center; padding: 8vh 20px 40px; }
+.start-box { width: min(720px, 100%); }
+.start-box h1 { margin: 0 0 6px; font-size: 28px; }
+.start-box h3 { margin: 26px 0 8px; font-size: 13px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: .05em; }
+.start-actions { display: flex; gap: 10px; margin: 18px 0 10px; }
+button.big { font-size: 15px; padding: 9px 20px; }
+.pathform { display: flex; gap: 6px; }
+.pathform input { flex: 1; }
+.recent { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px;
+  margin-bottom: 6px; background: var(--panel); cursor: pointer; }
+.recent:hover { border-color: var(--accent); }
+.recent.gone { opacity: .5; cursor: default; }
+.recent .rname { flex: 1; min-width: 0; }
+.recent b { display: block; font-size: 14px; }
+.recent small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#folder { cursor: pointer; }
+#folder:hover { color: var(--text); text-decoration: underline dotted; }

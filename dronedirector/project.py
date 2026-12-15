@@ -18,11 +18,12 @@ from datetime import datetime
 from pathlib import Path
 
 from . import segment
+from .export import row_matches
 
 VIDEO_EXT = {".mp4", ".mov"}
 PLAN_NAME = "dronedirector.json"
 VERSION = 1
-EXPORT_DEFAULTS = dict(out="cuts", encoder="auto", bitrate="100M", crf=16, jobs=3)
+EXPORT_DEFAULTS = dict(out="cuts", codec="h264", encoder="auto", bitrate="100M", crf=16, jobs=3)
 
 
 def empty_edits():
@@ -78,6 +79,8 @@ class Project:
         self.params.update({k: float(v) for k, v in data.get("params", {}).items()
                             if k in segment.DEFAULTS})
         self.export.update({k: v for k, v in data.get("export", {}).items() if k in EXPORT_DEFAULTS})
+        if self.export["encoder"] == "x265":     # old name of the software encoder
+            self.export["encoder"] = "sw"
         for c in data.get("clips", []):
             e = empty_edits()
             e.update({k: v for k, v in (c.get("edits") or {}).items() if k in e})
@@ -162,11 +165,8 @@ class Project:
                 cp = self.clip_plan(c, self.edits.get(c.stem) or empty_edits())
                 cp["proxy"] = self.proxy_file(c).exists()
                 for s in cp["segments"]:
-                    r = rows.get(f"{s.get('name')}.mp4")
-                    s["exported"] = bool(
-                        r and (self.out / r["file"]).exists()
-                        and abs(float(r["start"]) - s["start"]) < 0.05
-                        and abs(float(r["end"]) - s["end"]) < 0.05)
+                    s["exported"] = row_matches(rows.get(f"{s.get('name')}.mp4"), s,
+                                                self.export["codec"], self.out)
                 clips.append(cp)
             on = [s for c in clips for s in c["segments"] if s["enabled"]]
             self.plan = dict(

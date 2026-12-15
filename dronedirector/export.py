@@ -1,5 +1,6 @@
-"""Export of pieces: HLG -> Rec.709 with auto correction, HEVC 10-bit
-(hardware VideoToolbox with a native ffmpeg, otherwise x265), and player proxies.
+"""Export of pieces: HLG -> Rec.709 with auto correction, H.264 8-bit or HEVC 10-bit
+(hardware VideoToolbox with a native ffmpeg, otherwise x264 / x265 if the ffmpeg has them),
+and player proxies.
 """
 import csv
 import json
@@ -12,7 +13,18 @@ import numpy as np
 from . import ffbin, grade
 from .ffbin import FFMPEG, FFPROBE
 
-CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "grade", "exposure_stops"]
+CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "grade", "exposure_stops"]
+CODECS = {"h264": "H.264 8-bit", "hevc": "HEVC 10-bit"}
+SW_ENCODER = {"h264": "libx264", "hevc": "libx265"}
+
+
+def row_matches(row, seg, codec, out):
+    """Whether an exported row is this piece: same bounds and codec, file present.
+    Rows written before the codec column existed were HEVC."""
+    return bool(row and (out / row["file"]).exists()
+                and (row.get("codec") or "hevc") == codec
+                and abs(float(row["start"]) - seg["start"]) < 0.05
+                and abs(float(row["end"]) - seg["end"]) < 0.05)
 
 
 def creation_time(src):
@@ -37,28 +49,37 @@ COLOR_TAGS = ["-color_primaries", "bt709", "-color_trc", "bt709",
               "-colorspace", "bt709", "-color_range", "tv"]
 
 
-def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M"):
+def encode_args(codec, encoder, crf, bitrate):
+    """(pixel format after the LUT, encoder args) for codec h264|hevc and encoder vt|sw."""
+    if codec == "h264":
+        if encoder == "vt":
+            return "nv12", ["-c:v", "h264_videotoolbox", "-profile:v", "high", "-b:v", bitrate]
+        return "yuv420p", ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-profile:v", "high"]
+    if encoder == "vt":
+        return "p010le", ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-b:v", bitrate, "-tag:v", "hvc1"]
+    return "yuv420p10le", ["-c:v", "libx265", "-preset", "fast", "-crf", str(crf), "-tag:v", "hvc1",
+                           "-x265-params", "log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709"]
+
+
+def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M", codec="hevc"):
     dst = out / f"{name}.mp4"
     times = np.linspace(seg["start"] + 0.3, seg["end"] - 0.3, 6)
     g, info = grade.auto_grade(grade.sample_frames(src, times))
     luts.mkdir(parents=True, exist_ok=True)
     cube = luts / f"{name}.cube"
     grade.write_cube(cube, g)
-    vf = to709_filter(cube, fmt="p010le" if encoder == "vt" else "yuv420p10le")
-    if encoder == "vt":   # hardware HEVC Main10
-        codec = ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-b:v", bitrate]
-    else:                 # software x265
-        codec = ["-c:v", "libx265", "-preset", "fast", "-crf", str(crf), "-pix_fmt", "yuv420p10le",
-                 "-x265-params", "log-level=error:colorprim=bt709:transfer=bt709:colormatrix=bt709"]
+    fmt, enc_args = encode_args(codec, encoder, crf, bitrate)
+    vf = to709_filter(cube, fmt=fmt)
     cmd = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox",
            "-ss", f"{seg['start']:.3f}", "-i", str(src),
-           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", vf, *codec,
-           "-tag:v", "hvc1", *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart"]
+           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", vf, *enc_args, *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart"]
     ct = creation_time(src)
     if ct:
         cmd += ["-metadata", "creation_time="
                 + (ct + timedelta(seconds=seg["start"])).strftime("%Y-%m-%dT%H:%M:%S.000000Z")]
-    subprocess.run(cmd + [str(dst)], check=True)
+    tmp = dst.with_suffix(".tmp.mp4")          # a stopped export leaves no half-written piece
+    subprocess.run(cmd + [str(tmp)], check=True)
+    tmp.replace(dst)
     # preview: three frames from the finished file
     prev = out / "_preview" / f"{name}.jpg"
     prev.parent.mkdir(exist_ok=True)
@@ -70,7 +91,7 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M"):
                     "[0:v]scale=640:-2[a];[1:v]scale=640:-2[b];[2:v]scale=640:-2[c];[a][b][c]hstack=3",
                     "-frames:v", "1", "-q:v", "3", str(prev)], check=True)
     return dict(file=dst.name, source=Path(src).name, start=seg["start"], end=seg["end"],
-                dur=seg["dur"], motion=seg["motion"], grade=json.dumps(g.to_dict()),
+                dur=seg["dur"], motion=seg["motion"], codec=codec, grade=json.dumps(g.to_dict()),
                 exposure_stops=round(info["stops"], 2))
 
 
@@ -88,15 +109,22 @@ def make_proxy(src, dst, luts):
     tail = ["-g", "15", *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart", str(tmp)]
     r = subprocess.run(base + ["-c:v", "h264_videotoolbox", "-b:v", "2M"] + tail, capture_output=True)
     if r.returncode:
+        if not ffbin.has_encoder("libx264"):
+            raise RuntimeError(r.stderr.decode(errors="replace").strip()[-300:] or "proxy encode failed")
         subprocess.run(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24"] + tail, check=True)
     tmp.replace(dst)
 
 
-def choose_encoder(enc):
+def choose_encoder(enc, codec="hevc"):
+    """'vt' (hardware) or 'sw' (x264 / x265) for encoder auto|vt|sw ('x265' = old name of sw)."""
+    enc = "sw" if enc == "x265" else enc
     if enc == "auto":
-        return "vt" if ffbin.has_vt_hevc() else "x265"
-    if enc == "vt" and not ffbin.has_vt_hevc():
-        raise RuntimeError(f"hardware HEVC is not available in {ffbin.FFMPEG} (needs a native arm64 ffmpeg)")
+        enc = "vt" if ffbin.has_vt(codec) else "sw"
+    if enc == "vt" and not ffbin.has_vt(codec):
+        raise RuntimeError(f"hardware {CODECS[codec]} is not available in {ffbin.FFMPEG} "
+                           "(needs a native arm64 ffmpeg on Apple Silicon)")
+    if enc == "sw" and not ffbin.has_encoder(SW_ENCODER[codec]):
+        raise RuntimeError(f"{SW_ENCODER[codec]} is not in {ffbin.FFMPEG}: use the hardware encoder")
     return enc
 
 

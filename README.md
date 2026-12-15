@@ -4,7 +4,7 @@
 
 Cuts raw drone clips (DJI, HLG) into **separate homogeneous pieces** for stock footage: drops jerks,
 cuts at direction and speed changes, grades to Rec.709 and exports every piece as its own file
-(HEVC 10-bit). Nothing is stitched together: one piece, one file.
+(H.264 or HEVC 10-bit). Nothing is stitched together: one piece, one file.
 
 Cutting decisions can be reviewed and fixed on the **moderation page**: per-clip timelines with
 markers, a video player, a marker whitelist, draggable piece bounds, params, recompute and export
@@ -12,10 +12,35 @@ right from the page.
 
 ![Comparison with shotpilot](docs/compare_shotpilot_min8.png)
 
-## Install (macOS)
+## Mac app (Apple Silicon)
+
+`DroneDirector.app` has everything inside: Python, the page in a native window and its own ffmpeg.
+Open it, pick a folder with clips (recent folders are listed on the start screen), review, export.
+Logs: `~/Library/Logs/DroneDirector/dronedirector.log`.
+
+Build it yourself:
 
 ```bash
-brew install ffmpeg          # native arm64 (/opt/homebrew) is best: hardware HEVC is ~8x faster than x265
+scripts/build_app.sh         # -> dist/DroneDirector.app and dist/DroneDirector-<version>.dmg
+```
+
+The script builds a static LGPL ffmpeg once (`scripts/build_ffmpeg.sh`, VideoToolbox, no external
+libraries), sets up an arm64 Python 3.12 environment with [uv](https://docs.astral.sh/uv/) in
+`.venv-build`, draws the icon and runs PyInstaller. Without a certificate the app is ad-hoc signed
+and runs on the Mac that built it. To sign and notarize for other Macs:
+
+```bash
+xcrun notarytool store-credentials dronedirector --apple-id <apple id> --team-id <TEAMID>   # once
+CODESIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=dronedirector scripts/build_app.sh
+```
+
+ffmpeg inside the app is LGPL 2.1+, unmodified; its license and build flags are in
+`DroneDirector.app/Contents/Resources/licenses/`.
+
+## Command line (macOS)
+
+```bash
+brew install ffmpeg          # native arm64 (/opt/homebrew): hardware H.264 / HEVC via VideoToolbox
 python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ```
 
@@ -23,7 +48,8 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 ```bash
 ./dd scan   ~/Footage/trip     # motion analysis + cutting -> ~/Footage/trip/dronedirector.json, no export
-./dd ui     ~/Footage/trip     # moderation page (http://127.0.0.1:8765)
+./dd ui     ~/Footage/trip     # moderation page (http://127.0.0.1:8765); no folder: start screen
+./dd app    ~/Footage/trip     # the same page in a native window (pip install pywebview)
 ./dd export ~/Footage/trip     # export pieces from the plan -> ~/Footage/trip/cuts/
 ./dd cut    ~/Footage/trip     # scan + export in one go (--dry-run only shows the cuts)
 ```
@@ -32,7 +58,7 @@ Strictness presets set all detector thresholds at once: `--preset strict | balan
 (balanced is the default; length params are not touched). On the page they are buttons above the params.
 
 Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump 1.8`), export ones with
-`--bitrate 130M --jobs 4 --encoder x265 --force`. `./dd <command> -h` lists all flags.
+`--codec hevc --bitrate 130M --jobs 4 --force`. `./dd <command> -h` lists all flags.
 
 ## The plan: one JSON, both output and input
 
@@ -41,7 +67,7 @@ Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump
 ```jsonc
 {
   "params":  { "min_len": 8, "jerk": 0.02, ... },        // detector thresholds
-  "export":  { "out": "cuts", "encoder": "auto", "bitrate": "100M", "jobs": 3 },
+  "export":  { "out": "cuts", "codec": "h264", "encoder": "auto", "bitrate": "100M", "jobs": 3 },
   "summary": { "pieces": 27, "seconds": 504.4, "exported": 27, "markers": 198 },
   "clips": [{
     "file": "DJI_..._0454_D.MP4", "duration": 17.5,
@@ -105,11 +131,14 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 - HLG (BT.2100) → scene linear → BT.2020→709 with gamut compression → exposure and white balance
   from 6 frames of the piece (gentle, ±0.5 stop) → soft highlight shoulder → Rec.709, all baked
   into a per-piece 3D LUT.
-- HEVC Main10, Rec.709 tags, `creation_time` = shooting time + piece start, no audio and no DJI
-  metadata.
-- Native arm64 ffmpeg from `/opt/homebrew` encodes with hardware HEVC (VideoToolbox, 100 Mbit/s),
-  ≈ 1.3 min of work per minute of video with 3 jobs. Otherwise x265 CRF 16 (≈ 10 min per minute):
-  macOS gives no hardware HEVC to an x86 build running under Rosetta.
+- `codec`: **H.264** High 8-bit (default: what most stock sites, Amazing Aerial included, ask for)
+  or **HEVC** Main10 (smaller files, more grading room). Rec.709 tags, `creation_time` = shooting
+  time + piece start, no audio and no DJI metadata.
+- Encoding is hardware (VideoToolbox, 100 Mbit/s): ≈ 1.3 min of work per minute of video with 3 jobs.
+  `encoder: sw` uses x264 / x265 (CRF 16) when the ffmpeg has them (Homebrew's does, the app's
+  LGPL build does not). macOS gives no hardware encoder to an x86 ffmpeg under Rosetta.
+- A piece counts as exported when a file with the same bounds and codec is in `cuts/`; changing
+  the codec re-exports everything.
 
 ## Where things live
 

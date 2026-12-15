@@ -71,7 +71,7 @@ function buildParams() {
   // Enter applies (a number field applies when it loses focus)
   box.addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.target.blur(); });
   for (const id of ["bitrate", "jobs"]) $(`#${id}`).addEventListener("keydown", (ev) => { if (ev.key === "Enter") ev.target.blur(); });
-  for (const id of ["bitrate", "encoder", "jobs"])
+  for (const id of ["codec", "bitrate", "encoder", "jobs"])
     $(`#${id}`).onchange = () => save({ export: { ...S.plan.export, [id]: id === "jobs" ? parseInt($("#jobs").value) : $(`#${id}`).value } });
 }
 function renderHeader() {
@@ -91,7 +91,7 @@ function renderHeader() {
     $(`#preset_${name}`).classList.toggle("active", on);
   }
   $("#changed").textContent = changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`;
-  for (const id of ["bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
+  for (const id of ["codec", "bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
   const todo = p.clips.flatMap((c) => c.segments).filter((x) => x.enabled && !x.exported);
   const todoSec = todo.reduce((a, x) => a + x.dur, 0);
   $("#btnExport").textContent = todo.length ? `Export ${todo.length} piece${todo.length === 1 ? "" : "s"} (${fmtDur(todoSec)})` : "All exported";
@@ -380,7 +380,8 @@ function infoSeg(box, clip, s) {
   const isShort = s.status === "short" && s.kind === "auto";
   const badge = isShort ? h("span", { class: "badge short" }, `short: < ${S.plan.params.min_len} s, not exported`)
     : !s.enabled ? h("span", { class: "badge off" }, "do not export")
-    : s.kind === "pinned" ? h("span", { class: "badge pin" }, "manual, exported") : h("span", { class: "badge ok" }, "exported");
+    : h("span", { class: `badge ${s.kind === "pinned" ? "pin" : "ok"}` },
+        `${s.kind === "pinned" ? "manual, " : ""}${s.exported ? "exported" : "to export"}`);
   box.append(h("h3", {}, `${nm.num} · piece ${fmtT(s.start)}–${fmtT(s.end)}`, badge));
   const enter = (ev) => { if (ev.key === "Enter") ev.target.blur(); };
   const fs = h("input", { type: "number", step: "0.1", value: s.start, onkeydown: enter, onchange: () => pinSegment(clip, s, parseFloat(fs.value), s.end) });
@@ -546,6 +547,7 @@ async function startJob(path, body) {
 document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && helpOpen()) { closeHelp(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
+  if (!S.plan || !$("#start").hidden) return;
   if (ev.key === "?") { ev.preventDefault(); helpOpen() ? closeHelp() : openHelp(); return; }
   if (helpOpen()) return;
   if (ev.code === "Space") { ev.preventDefault(); if (video.paused) video.play().catch(() => {}); else video.pause(); }
@@ -564,12 +566,13 @@ document.addEventListener("keydown", (ev) => {
 // --- help panel --------------------------------------------------------------
 let helpLoaded = false;
 function fillHelpParams() {
+  if (!S.plan) return;
   document.querySelectorAll("#help [data-p]").forEach((el) => { el.textContent = S.plan.params[el.dataset.p]; });
 }
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=6")).text();
+    box.innerHTML = await (await fetch("/help.html?v=7")).text();
     $("#helpClose").onclick = closeHelp;
     box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
       const a = ev.target.closest("a[href^='#']");
@@ -588,9 +591,50 @@ const helpOpen = () => !$("#help").hidden;
 
 function render() { resolveSel(); renderHeader(); renderRows(); renderInfo(); if (helpLoaded) fillHelpParams(); }
 
+// --- start screen: pick a footage folder -------------------------------------
+function showStart(on) {
+  $("#start").hidden = !on; $("#top").hidden = on; $("main").hidden = on;
+  if (on) { closeHelp(); video.pause(); renderStart(); }
+}
+const fmtDate = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+function renderStart() {
+  const box = $("#recent"); box.innerHTML = "";
+  const list = S.recent || [];
+  $("#recentTitle").hidden = !list.length;
+  for (const r of list) {
+    const info = !r.exists ? "folder not found" : `${r.clips} clip${r.clips === 1 ? "" : "s"}${r.plan ? " · has a plan" : ""} · opened ${fmtDate(r.opened)}`;
+    box.append(h("div", { class: `recent ${r.exists ? "" : "gone"}`, title: r.folder, onclick: () => r.exists && openFolder(r.folder) },
+      h("div", { class: "rname" }, h("b", {}, r.name), h("small", {}, r.folder), h("small", {}, info)),
+      h("button", { class: "small", title: "Remove from the list", onclick: async (ev) => {
+        ev.stopPropagation();
+        S.recent = (await api("/api/recent/remove", { folder: r.folder })).recent; renderStart();
+      } }, "×")));
+  }
+  const back = $("#btnBack");
+  back.hidden = !S.plan;
+  if (S.plan) back.textContent = `← Back to ${S.plan.folder.split("/").pop()}`;
+}
+async function openFolder(folder) {
+  $("#startMsg").textContent = `Opening ${folder}…`;
+  try { await api("/api/open", { folder }); location.reload(); }
+  catch (e) { $("#startMsg").textContent = ""; toast(e.message); }
+}
+async function pickFolder() {
+  try { const r = await api("/api/pick", {}); if (r.folder) openFolder(r.folder); } catch (e) { toast(e.message); }
+}
+function bindStart() {
+  $("#btnPick").onclick = pickFolder;
+  $("#btnBack").onclick = () => showStart(false);
+  $("#pathForm").onsubmit = (ev) => { ev.preventDefault(); const v = $("#pathInput").value.trim(); if (v) openFolder(v); };
+  $("#btnOpen").onclick = () => showStart(true);
+  $("#folder").onclick = () => showStart(true);
+}
+
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta;
+  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent;
+  bindStart();
+  if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
   $("#btnExport").onclick = () => startJob("/api/export", {});

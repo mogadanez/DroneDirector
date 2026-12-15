@@ -3,3 +3,7 @@ __pycache__/
 *.pyc
 .DS_Store
 .dronedirector/
+build/
+dist/
+.venv-build/
+build_ffmpeg.log

@@ -2,39 +2,83 @@
 import json
 import mimetypes
 import re
+import socketserver
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import ffbin, jobs, segment
-from .project import EXPORT_DEFAULTS
+from . import export, ffbin, jobs, recent, segment
+from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
 
 
+class NoFolder(RuntimeError):
+    pass
+
+
 class App:
-    def __init__(self, project):
+    """State of the page server: the open folder (may be none: start screen) and the job."""
+
+    def __init__(self, project=None, picker=None, gui=False):
         self.project = project
+        self.picker = picker or recent.pick_folder_osascript
+        self.gui = gui
         self.job = None
         self.lock = threading.Lock()
+        if project:
+            recent.add(project.folder)
 
     def meta(self):
+        pr = self.project
         return dict(defaults=segment.DEFAULTS, export_defaults=EXPORT_DEFAULTS,
                     params=segment.PARAM_INFO, types=segment.TYPES,
                     presets=segment.PRESETS, preset_info=segment.PRESET_INFO,
-                    plan_path=str(self.project.plan_path), out=str(self.project.out),
+                    codecs=export.CODECS, gui=self.gui,
+                    plan_path=str(pr.plan_path) if pr else None, out=str(pr.out) if pr else None,
                     ffmpeg=ffbin.FFMPEG)
 
+    def need(self):
+        if not self.project:
+            raise NoFolder("no folder is open")
+        return self.project
+
     def payload(self, plan=None):
-        return dict(plan=plan or self.project.plan or self.project.compute(),
+        pr = self.project
+        return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
                     meta=self.meta(), job=self.job.state() if self.job else None)
+
+    def busy(self):
+        return bool(self.job and self.job.running)
+
+    def open(self, folder):
+        """Switch to another footage folder; refuses while a job runs."""
+        f = Path(folder).expanduser()
+        if not f.is_dir():
+            raise RuntimeError(f"not a folder: {f}")
+        if recent.count_clips(f) == 0:
+            raise RuntimeError(f"no .mp4 / .mov clips in {f}")
+        with self.lock:
+            if self.busy():
+                raise RuntimeError(f"wait until {self.job.kind} finishes")
+            pr = Project(f)
+            pr.compute()
+            self.project, self.job = pr, None
+        recent.add(pr.folder)
+        self.autoscan()
+
+    def autoscan(self):
+        """Analyze new clips and make missing proxies in the background."""
+        pr = self.project
+        if pr and any(not pr.cache_file(c).exists() or not pr.proxy_file(c).exists() for c in pr.clips()):
+            self.start("scan", jobs.scan, True, False)
 
     def start(self, kind, fn, *args):
         with self.lock:
             if self.job and self.job.running:
                 raise RuntimeError(f"already running: {self.job.kind}")
-            self.job = jobs.Job(kind, echo=True).run(fn, self.project, *args)
+            self.job = jobs.Job(kind, echo=True).run(fn, self.need(), *args)
             return self.job.state()
 
 
@@ -104,12 +148,12 @@ def make_handler(app):
                     return self.send(200, app.job.state() if app.job else None)
                 m = re.fullmatch(r"/video/([\w.-]+)\.mp4", p)
                 if m:
-                    f = app.project.proxy_file(m.group(1))
+                    f = app.need().proxy_file(m.group(1))
                     if f.exists():
                         return self.file(f)
                     return self.send(404, dict(error="proxy is not ready yet"))
                 m = re.fullmatch(r"/preview/([\w.-]+\.jpg)", p)
-                if m and (app.project.out / "_preview" / m.group(1)).exists():
+                if m and app.project and (app.project.out / "_preview" / m.group(1)).exists():
                     return self.file(app.project.out / "_preview" / m.group(1))
                 self.send(404, dict(error="not found"))
             except Exception as e:  # noqa: BLE001
@@ -119,13 +163,22 @@ def make_handler(app):
             p = self.path.split("?")[0]
             try:
                 data = self.body()
+                if p == "/api/pick":          # native folder dialog -> {folder: path | null}
+                    start = data.get("start") or (str(app.project.folder.parent) if app.project else None)
+                    return self.send(200, dict(folder=app.picker(start)))
+                if p == "/api/open":
+                    app.open(data["folder"])
+                    return self.send(200, app.payload())
+                if p == "/api/recent/remove":
+                    recent.remove(data["folder"])
+                    return self.send(200, dict(recent=recent.load()))
                 if p == "/api/plan":          # params and edits -> recompute and write the JSON
-                    return self.send(200, app.payload(app.project.apply(data)))
+                    return self.send(200, app.payload(app.need().apply(data)))
                 if p == "/api/whatif":
-                    return self.send(200, app.project.whatif(data["stem"], data["marker"]))
+                    return self.send(200, app.need().whatif(data["stem"], data["marker"]))
                 if p == "/api/export":
                     if data.get("export"):
-                        app.project.apply(dict(export=data["export"]))
+                        app.need().apply(dict(export=data["export"]))
                     return self.send(200, app.start("export", jobs.export_all,
                                                     bool(data.get("force"))))
                 if p == "/api/scan":
@@ -140,23 +193,35 @@ def make_handler(app):
     return H
 
 
-def serve(project, port=8765, open_browser=True):
-    app = App(project)
-    project.compute()
-    missing = [c for c in project.clips()
-               if not project.cache_file(c).exists() or not project.proxy_file(c).exists()]
-    if missing:
-        app.start("scan", jobs.scan, True, False)
-    for p in range(port, port + 20):
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer.server_bind resolves the host name (socket.getfqdn): a reverse DNS / mDNS
+        # lookup that can hang for a long time inside an app. Not needed for 127.0.0.1.
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+def make_server(app, port=8765):
+    """HTTP server on 127.0.0.1: the given port or the next free one (0: any free port)."""
+    for p in ([0] if port == 0 else range(port, port + 20)):
         try:
-            httpd = ThreadingHTTPServer(("127.0.0.1", p), make_handler(app))
-            break
+            return Server(("127.0.0.1", p), make_handler(app))
         except OSError:
             continue
-    else:
-        raise SystemExit("no free port")
+    raise SystemExit("no free port")
+
+
+def serve(project, port=8765, open_browser=True):
+    app = App(project)
+    if project:
+        project.compute()
+        app.autoscan()
+    httpd = make_server(app, port)
     url = f"http://127.0.0.1:{httpd.server_port}/"
-    print(f"DroneDirector: {url}  (plan: {project.plan_path}; Ctrl+C to quit)", flush=True)
+    print(f"DroneDirector: {url}  ({f'plan: {project.plan_path}' if project else 'no folder yet'}; "
+          "Ctrl+C to quit)", flush=True)
     if open_browser:
         webbrowser.open(url)
     try:

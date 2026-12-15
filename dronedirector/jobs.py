@@ -96,6 +96,8 @@ def export_all(job, project, force=False):
             if s["enabled"]:
                 tasks.append((src, s, s["name"]))
     out.mkdir(parents=True, exist_ok=True)
+    for f in out.glob("*.tmp.mp4"):            # left by a stopped export
+        f.unlink()
     csv_path = out / "segments.csv"
     rows = export.read_csv(csv_path)
 
@@ -113,11 +115,10 @@ def export_all(job, project, force=False):
         export.write_csv(csv_path, rows)
         job.say(f"  removed stale pieces: {', '.join(f.name for f in stale)}")
 
+    codec = ex["codec"]
+
     def same(name, seg):
-        r = rows.get(f"{name}.mp4")
-        return (r is not None and (out / f"{name}.mp4").exists()
-                and abs(float(r["start"]) - seg["start"]) < 0.05
-                and abs(float(r["end"]) - seg["end"]) < 0.05)
+        return export.row_matches(rows.get(f"{name}.mp4"), seg, codec, out)
 
     if not force:
         skipped = [t for t in tasks if same(t[2], t[1])]
@@ -125,9 +126,10 @@ def export_all(job, project, force=False):
         if skipped:
             job.say(f"  already done, skipping: {len(skipped)}")
     left = sum(t[1]["dur"] for t in tasks)
-    enc = export.choose_encoder(ex["encoder"])
+    enc = export.choose_encoder(ex["encoder"], codec)
     speed = 1.3 if enc == "vt" else 10    # minutes of work per minute of video
-    what = f"hardware HEVC {ex['bitrate']}" if enc == "vt" else f"x265 CRF {ex['crf']}"
+    what = (f"hardware {export.CODECS[codec]} {ex['bitrate']}" if enc == "vt"
+            else f"{export.SW_ENCODER[codec]} CRF {ex['crf']}")
     job.total, job.unit = round(left, 1), "s of video"
     job.say(f"exporting to {out}: {len(tasks)} pieces, {left:.0f} s of video, {what} "
             f"(≈ {fmt(left * speed)})  [{ffbin.FFMPEG}]")
@@ -135,7 +137,7 @@ def export_all(job, project, force=False):
     t0, errors = time.time(), 0
     with ThreadPoolExecutor(int(ex["jobs"])) as pool:
         futs = {pool.submit(export.export_one, src, seg, name, out, project.ws / "luts",
-                            enc, ex["crf"], ex["bitrate"]): (name, seg)
+                            enc, ex["crf"], ex["bitrate"], codec): (name, seg)
                 for src, seg, name in tasks}
         for f in as_completed(futs):
             name, seg = futs[f]

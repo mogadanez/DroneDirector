@@ -4,15 +4,31 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=6">
+<link rel="stylesheet" href="/style.css?v=7">
 </head>
 <body>
+<section id="start" hidden>
+  <div class="start-box">
+    <h1>DroneDirector</h1>
+    <p class="muted">Cuts raw drone clips into clean, separate stock pieces. Pick a folder with your clips:
+      the first time it is analyzed in the background, then you review the cuts and export.</p>
+    <div class="start-actions">
+      <button id="btnPick" class="primary big">Open folder…</button>
+      <button id="btnBack" hidden></button>
+    </div>
+    <form id="pathForm" class="pathform"><input id="pathInput" placeholder="or paste a folder path" spellcheck="false"><button>Open</button></form>
+    <p id="startMsg" class="muted"></p>
+    <h3 id="recentTitle">Recent folders</h3>
+    <div id="recent"></div>
+  </div>
+</section>
 <header id="top">
   <div class="bar">
     <b class="logo">DroneDirector</b>
-    <span id="folder" class="muted"></span>
+    <span id="folder" class="muted" title="Open another folder"></span>
     <span id="summary"></span>
     <span class="group">
+    <button id="btnOpen" title="Open another folder">Open…</button>
     <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="https://ko-fi.com/img/githubbutton_sm.svg" alt="Support me on Ko-fi"></a>
     <button id="btnScan" title="Analyze new clips in the folder and make player proxies">Rescan folder</button>
     <button id="btnHelp" title="Help: what is what (?)">?</button>
@@ -23,8 +39,9 @@
     <button id="btnDefaults" title="Reset all cutting params to their defaults">Default params</button>
     <span id="changed" class="muted"></span>
     <span class="group">
+    <label>codec <select id="codec" title="H.264 8-bit: what most stock sites ask for. HEVC 10-bit: smaller files, more grading room."><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option></select></label>
     <label>bitrate <input id="bitrate" size="5"></label>
-    <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware HEVC</option><option value="x265">x265</option></select></label>
+    <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware</option><option value="sw">software</option></select></label>
     <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>
     <button id="btnExport" class="primary">Export</button>
     </span>
@@ -50,6 +67,6 @@
 <div id="helpShade" hidden></div>
 <aside id="help" hidden></aside>
 <div id="toast" hidden></div>
-<script src="/app.js?v=6"></script>
+<script src="/app.js?v=7"></script>
 </body>
 </html>
