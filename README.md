@@ -175,10 +175,10 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
   shooting time + piece start; no audio. DJI's per-frame data tracks (`djmd`, `dbgi`) are not carried:
   ffmpeg cannot write them to mp4.
 - Quality: a re-encode, not a lossless cut (DJI puts a keyframe every second, so a stream copy could not
-  cut where the piece starts). HEVC 10-bit at `source` bitrate measures PSNR ≈ 45 dB, SSIM ≈ 0.99 against
+  cut where the piece starts). HEVC 10-bit at `source` bitrate measures PSNR ≈ 44 dB, SSIM ≈ 0.99 against
   the source: no visible difference.
-- `bitrate: source` (default) takes the source clip's bitrate ×1.2 in the same codec or ×1.7 from HEVC
-  to H.264, within 20–200 Mbit/s (a 75 Mbit/s Air 3S clip → ≈ 90M HEVC, ≈ 128M H.264); a fixed value
+- `bitrate: source` (default) takes the source clip's bitrate as is in the same codec (like Gyroflow) or
+  ×1.7 from HEVC to H.264, within 20–200 Mbit/s (a 75 Mbit/s Air 3S clip → 75M HEVC, ≈ 128M H.264); a fixed value
   like `100M` is used as is. The value used is written to `segments.csv`.
 - Encoding is hardware (VideoToolbox): ≈ 1.3 min of work per minute of video with 3 jobs.
   `encoder: sw` uses x264 / x265 (CRF 16) when the ffmpeg has them (Homebrew's does, the app's

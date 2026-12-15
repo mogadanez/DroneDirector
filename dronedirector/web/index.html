@@ -62,7 +62,7 @@
     <span id="changed" class="muted"></span>
     <span class="group">
     <label>codec <select id="codec" title="Colour is never changed: HLG stays HLG, ready for your own grade. Same as source: the source's codec and bit depth (HEVC 10-bit for DJI HLG)."><option value="source">Same as source</option><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option><option disabled>Graded Rec.709: coming soon</option></select></label>
-    <label title="source: from the source file (x1.2 in the same codec, x1.7 from HEVC to H.264, 20-200M). Or a fixed number like 100M.">bitrate <input id="bitrate" size="6" list="bitrates" spellcheck="false"></label>
+    <label title="source: from the source file (the same in the same codec, x1.7 from HEVC to H.264, 20-200M). Or a fixed number like 100M.">bitrate <input id="bitrate" size="6" list="bitrates" spellcheck="false"></label>
     <datalist id="bitrates"><option value="source"><option value="80M"><option value="100M"><option value="150M"><option value="200M"></datalist>
     <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware</option><option value="sw">software</option></select></label>
     <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>

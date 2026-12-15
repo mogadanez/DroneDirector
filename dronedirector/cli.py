@@ -41,7 +41,7 @@ def add_export(sp):
     sp.add_argument("--encoder", choices=["auto", "vt", "sw", "x265"],
                     help="auto: hardware (VideoToolbox) when available, sw: x264 / x265")
     sp.add_argument("--bitrate", help="hardware encoder bitrate: source (default: from the source file, "
-                                      "x1.2 in the same codec, x1.7 from HEVC to H.264) or a number like 100M")
+                                      "the same in the same codec, x1.7 from HEVC to H.264) or a number like 100M")
     sp.add_argument("--crf", type=int, help="x264 / x265 quality (16)")
     sp.add_argument("--force", action="store_true", help="re-export pieces that are already done")
 

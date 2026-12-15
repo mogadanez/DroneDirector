@@ -208,8 +208,8 @@
     <li><b>encoder:</b> "auto" and "hardware" use the Mac's video encoder (about 1.3 min of work per minute of
       video); "software" uses x264 / x265 and works only with an ffmpeg that has them (not the one in the app).</li>
     <li><b>bitrate</b> applies to the hardware encoder. <code>source</code> (default) takes it from each source
-      clip: ×1.2 when the codec stays the same (headroom for the re-encode), ×1.7 when HEVC becomes H.264 (it
-      needs more bits for the same quality), kept within 20–200M. A 75 Mbit/s Air 3S clip becomes about 128M in H.264 and 90M in HEVC.
+      clip: the same bitrate when the codec stays the same (like Gyroflow), ×1.7 when HEVC becomes H.264 (it
+      needs more bits for the same quality), kept within 20–200M. A 75 Mbit/s Air 3S clip stays 75M in HEVC and becomes about 128M in H.264.
       A fixed value like <code>100M</code> is used as is. The value used is in <code>segments.csv</code>.</li>
     <li><b>jobs</b> is how many pieces are encoded at once.</li>
     <li><b>Open…</b> (top right) or a click on the folder path goes back to the start screen to open another

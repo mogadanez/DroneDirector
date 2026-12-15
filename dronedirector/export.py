@@ -22,9 +22,10 @@ COLOR_KEYS = ("color_primaries", "color_transfer", "color_space", "color_range")
 TRANSFER_NAMES = {"arib-std-b67": "HLG", "smpte2084": "PQ", "bt709": "Rec.709"}
 
 
-# bitrate "source": source video bitrate x factor. H.264 needs ~1.5-2x the bits of HEVC for the same
-# quality, and a re-encode needs some headroom even in the same codec.
-SAME_CODEC_FACTOR = 1.2
+# bitrate "source": source video bitrate x factor. In the same codec the source's own bitrate, like
+# Gyroflow (measured on Air 3S HLG: PSNR 44.4 dB at x1.0, 45.4 at x1.2: no visible difference, 20 %
+# bigger files). H.264 needs ~1.5-2x the bits of HEVC for the same quality.
+SAME_CODEC_FACTOR = 1.0
 TO_H264_FACTOR = 1.7
 BITRATE_MIN, BITRATE_MAX = 20, 200            # Mbit/s (H.264 High level 5.2 allows 240)
 BITRATE_RE = re.compile(r"^\d+(\.\d+)?[kKmM]?$")
