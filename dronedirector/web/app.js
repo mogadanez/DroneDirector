@@ -318,8 +318,15 @@ function pinSegment(clip, seg, start, end) {
   end = Math.round(Math.min(clip.duration, end) * 100) / 100;
   if (end - start < 0.5) return toast("piece is too short");
   const e = clone(clip.edits);
-  if (seg && seg.kind === "pinned") e.pinned[seg.pin] = { start, end };
-  else e.pinned.push({ start, end });
+  // remember the time of the piece it is made from: a trimmed-off part must not come back
+  let from = null;
+  if (seg) {
+    const old = seg.kind === "pinned" ? (seg.origin || e.pinned[seg.pin].from || [seg.start, seg.end]) : [seg.start, seg.end];
+    from = [Math.min(old[0], seg.start), Math.max(old[1], seg.end)];
+  }
+  const pin = from ? { start, end, from } : { start, end };
+  if (seg && seg.kind === "pinned") e.pinned[seg.pin] = pin;
+  else e.pinned.push(pin);
   e.excluded = e.excluded.filter((x) => ov(x.start, x.end, start, end) < 0.3);
   S.sel = { kind: "seg", stem: clip.stem, start, end };
   saveEdits(clip, e);
@@ -422,7 +429,7 @@ function infoSeg(box, clip, s) {
     h("tr", {}, h("td", {}, "Speed"), h("td", {}, pctv(s.speed))),
     h("tr", {}, h("td", {}, "Jerk (p95)"), h("td", {}, pctv(s.jerk))),
     h("tr", {}, h("td", {}, "File"), h("td", {}, s.enabled ? `${s.name}.mp4 ${s.exported ? "✓ exported" : "(not exported yet)"}` : "—")),
-    h("tr", {}, h("td", {}, "Source"), h("td", {}, s.kind === "pinned" ? "manual bounds (kept on recompute)" : "auto"))));
+    h("tr", {}, h("td", {}, "Source"), h("td", {}, s.kind === "pinned" ? (s.joined ? "manual bounds + the auto piece next to them (one file)" : "manual bounds (kept on recompute)") : "auto"))));
   if (s.exported) box.append(h("img", { class: "preview", src: `/preview/${s.name}.jpg?${Date.now()}` }));
   const loop = h("input", { type: "checkbox", id: "loop" });
   const act = h("div", { class: "actions" },
@@ -657,7 +664,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=14")).text();
+    box.innerHTML = await (await fetch("/help.html?v=15")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }

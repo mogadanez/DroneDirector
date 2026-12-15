@@ -89,7 +89,9 @@
     <dd>Will be exported. The label shows start–end in seconds.</dd>
     <dt><i style="background:var(--pin)"></i>Green, ✎</dt>
     <dd>Manual: you moved its bounds, took a short piece anyway or added one. Manual pieces are kept exactly as they
-      are when params change and the plan is recomputed.</dd>
+      are when params change and the plan is recomputed: a part you trimmed off does not come back. When clean footage
+      continues right after a manual piece (say you allowed the marker that cut it), that auto piece joins it: one
+      piece, one exported file.</dd>
     <dt><i class="seg short"></i>Hatched grey</dt>
     <dd>Short: a clean stretch, but shorter than <code>min_len</code>, so it is not exported. Often this is exactly
       why a clip got no pieces: markers left only short gaps.</dd>

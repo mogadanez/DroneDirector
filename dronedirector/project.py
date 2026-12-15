@@ -9,7 +9,10 @@
 
 User edits per clip (clips[].edits):
   allow    [{type, start, end}]  whitelisted markers: that detector does not cut here
-  pinned   [{start, end}]        manual pieces (moved bounds / added), used as they are
+  pinned   [{start, end, from?}] manual pieces (moved bounds / added), used as they are;
+                                 from = [start, end] of the piece they were made from: that time
+                                 stays theirs (a trimmed-off part does not come back), and an auto
+                                 piece touching them outside it joins them (one piece, one file)
   excluded [{start, end}]        auto pieces not to export
   preset   strict|balanced|lenient|null   this clip's detector thresholds (null: the folder's)
 """
@@ -35,6 +38,14 @@ def empty_edits():
 
 def overlap(a0, a1, b0, b1):
     return max(0.0, min(a1, b1) - max(a0, b0))
+
+
+def pin_from(pin):
+    """(start, end) of the piece a manual piece was made from, or None."""
+    f = pin.get("from")
+    if isinstance(f, (list, tuple)) and len(f) == 2 and all(isinstance(x, (int, float)) for x in f):
+        return float(min(f)), float(max(f))
+    return None
 
 
 def piece_base(stem):
@@ -140,20 +151,47 @@ class Project:
             return dict(stem=clip.stem, file=clip.name, analyzed=False, edits=edits,
                         markers=[], segments=[])
         sg, fps, dur = sig
-        taken = [(pin["start"], pin["end"]) for pin in edits["pinned"]]
+        froms, base = [], None
+        for pin in edits["pinned"]:
+            f = pin_from(pin)
+            if f is None:       # made before 0.1.6: the auto pieces it covers with no marker allowed
+                if base is None:
+                    base = segment.detect(sg, fps, p)[1]
+                f = (pin["start"], pin["end"])
+                for s in base:
+                    if overlap(s["start"], s["end"], pin["start"], pin["end"]) > 0.3:
+                        f = (min(f[0], s["start"]), max(f[1], s["end"]))
+            froms.append((round(float(f[0]), 3), round(float(f[1]), 3)))
+        taken = [(pin["start"], pin["end"]) for pin in edits["pinned"]] + froms
         markers, auto = segment.detect(sg, fps, p, edits["allow"], taken)
+        n_fr = len(sg["speed"])
+
+        def piece(start, end, **kw):
+            a, b = max(0, int(round(start * fps))), min(n_fr, int(round(end * fps)))
+            s, e = round(float(start), 3), round(float(end), 3)
+            return dict(start=s, end=e, dur=round(e - s, 2), **kw, **segment.describe(sg, fps, a, b))
+
+        excluded = lambda s: any(overlap(s["start"], s["end"], x["start"], x["end"]) >= 0.5 * s["dur"]
+                                 for x in edits["excluded"])
+        auto = [s for s in auto if s["end"] > s["start"]]
         segs = []
         for i, pin in enumerate(edits["pinned"]):
-            a = max(0, int(round(pin["start"] * fps)))
-            b = min(len(sg["speed"]), int(round(pin["end"] * fps)))
-            s, e = round(float(pin["start"]), 3), round(float(pin["end"]), 3)
-            segs.append(dict(start=s, end=e, dur=round(e - s, 2), status="ok", kind="pinned",
-                             pin=i, enabled=True, **segment.describe(sg, fps, a, b)))
+            start, end, joined = pin["start"], pin["end"], False
+            touch = 2.0 / fps
+            while True:                     # auto pieces touching it (outside its time) join it
+                near = [s for s in auto if not excluded(s) and
+                        (abs(s["start"] - end) <= touch or abs(s["end"] - start) <= touch)]
+                if not near:
+                    break
+                for s in near:
+                    auto.remove(s)
+                    start, end = min(start, s["start"]), max(end, s["end"])
+                joined = True
+            segs.append(piece(start, end, status="ok", kind="pinned", pin=i, enabled=True,
+                              origin=list(froms[i]), **({"joined": True} if joined else {})))
         for s in auto:                      # built around the manual pieces (taken)
             s["kind"] = "auto"
-            s["enabled"] = s["status"] == "ok" and not any(
-                overlap(s["start"], s["end"], x["start"], x["end"]) >= 0.5 * s["dur"]
-                for x in edits["excluded"])
+            s["enabled"] = s["status"] == "ok" and not excluded(s)
             segs.append(s)
         segs.sort(key=lambda s: s["start"])
         n = 0
