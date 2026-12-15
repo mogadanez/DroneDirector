@@ -54,6 +54,13 @@ const saveEdits = (clip, edits) => save({ edits: { [clip.stem]: edits } });
 // --- params ----------------------------------------------------------------
 function buildParams() {
   const box = $("#params"); box.innerHTML = "";
+  // strictness presets: set detector thresholds, keep length params
+  const pf = h("fieldset", { class: "presets" }, h("legend", {}, "Preset"));
+  for (const [name, [label, about]] of Object.entries(S.meta.preset_info)) {
+    pf.append(h("button", { id: `preset_${name}`, title: about,
+      onclick: () => save({ params: { ...S.plan.params, ...S.meta.presets[name] } }) }, label));
+  }
+  box.append(pf);
   const groups = {};
   for (const [k, [grp, label, about]] of Object.entries(S.meta.params)) {
     if (!groups[grp]) { groups[grp] = h("fieldset", {}, h("legend", {}, grp)); box.append(groups[grp]); }
@@ -78,6 +85,10 @@ function renderHeader() {
     changed += isCh;
     inp.classList.toggle("changed", isCh);
     if (document.activeElement !== inp) inp.value = p.params[k];
+  }
+  for (const [name, vals] of Object.entries(S.meta.presets)) {
+    const on = Object.entries(vals).every(([k, v]) => Math.abs(p.params[k] - v) < 1e-9);
+    $(`#preset_${name}`).classList.toggle("active", on);
   }
   $("#changed").textContent = changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`;
   for (const id of ["bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
@@ -516,7 +527,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=4")).text();
+    box.innerHTML = await (await fetch("/help.html?v=5")).text();
     $("#helpClose").onclick = closeHelp;
     box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
       const a = ev.target.closest("a[href^='#']");

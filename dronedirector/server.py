@@ -22,6 +22,7 @@ class App:
     def meta(self):
         return dict(defaults=segment.DEFAULTS, export_defaults=EXPORT_DEFAULTS,
                     params=segment.PARAM_INFO, types=segment.TYPES,
+                    presets=segment.PRESETS, preset_info=segment.PRESET_INFO,
                     plan_path=str(self.project.plan_path), out=str(self.project.out),
                     ffmpeg=ffbin.FFMPEG)
 

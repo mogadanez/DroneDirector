@@ -65,6 +65,26 @@ TYPES = {
                   about="Motion gradually drifted from the initial one (enabled by drift / speed_drift > 0)."),
 }
 
+# Strictness presets: they set detector thresholds only; length params (min_len, max_len,
+# trim) and gradual drift are left as they are. Balanced = the defaults. Calibrated on
+# Air 3S HLG footage: strict ~25% less usable video, lenient ~15% more; all three keep the
+# speed change at 26 s in clip 0442 as a cut (speed jump x1.76).
+PRESETS = {
+    "strict": dict(jerk=0.015, jerk_rel=0.09, spike=2.5, spike_min=0.009,
+                   change=0.030, change_rel=0.45, speed_jump=1.4),
+    "balanced": {k: DEFAULTS[k] for k in ("jerk", "jerk_rel", "spike", "spike_min",
+                                          "change", "change_rel", "speed_jump")},
+    "lenient": dict(jerk=0.028, jerk_rel=0.17, spike=4.0, spike_min=0.016,
+                    change=0.055, change_rel=0.85, speed_jump=1.7),
+}
+PRESET_INFO = {
+    "strict": ("Strict", "Only the calmest stretches: small shakes, turns and speed changes cut. "
+                         "Fewer, cleaner pieces."),
+    "balanced": ("Balanced", "The defaults: cuts clear jerks, turns and speed jumps, keeps gentle motion."),
+    "lenient": ("Lenient", "Tolerates mild shake and softer turns: more and longer pieces, "
+                           "check them on the page."),
+}
+
 MERGE_GAP = 0.5   # s: firings of one type closer than this make one marker
 
 

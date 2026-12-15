@@ -133,3 +133,9 @@ main { flex: 1; display: flex; min-height: 0; }
 #help [data-p]::before { content: "("; } #help [data-p]::after { content: ")"; }
 #help kbd { background: var(--panel2); border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; }
 #help ol, #help ul { padding-left: 20px; }
+
+#params fieldset.presets { align-items: flex-end; gap: 4px; }
+#params .presets button { padding: 3px 9px; }
+#params .presets button.active { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.kofi { display: inline-flex; align-items: center; }
+.kofi img { height: 24px; display: block; }

@@ -125,6 +125,17 @@
   <h3>Params</h3>
   <p>Changed params are highlighted in the top bar; press Enter or leave the field to recompute. "Default params"
     resets them. Values in brackets are the current ones.</p>
+  <p><b>Presets</b> set all detector thresholds at once (jerks, motion change, speed jump); length params
+    and gradual drift stay as they are. The active preset is highlighted; after you change a single threshold
+    none is.</p>
+  <ul>
+    <li><b>Strict</b>: only the calmest stretches. Small shakes, turns and speed changes cut. Fewer, cleaner
+      pieces (on the test footage about a quarter less usable video).</li>
+    <li><b>Balanced</b>: the defaults. Cuts clear jerks, turns and speed jumps, keeps gentle motion.</li>
+    <li><b>Lenient</b>: tolerates mild shake and softer turns. More and longer pieces (about 15% more video);
+      worth checking them on the page.</li>
+  </ul>
+  <p>A preset is a starting point: pick one, then allow or fix single markers.</p>
   <table class="ptable">
     <tr><th>Param</th><th>What it does</th><th>Raise it to…</th></tr>
     <tr><td>min length <span data-p="min_len"></span></td><td>Shortest piece that is exported, seconds.</td><td>get fewer, longer pieces</td></tr>

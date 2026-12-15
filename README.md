@@ -1,5 +1,7 @@
 # DroneDirector
 
+[![ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/U7U7CK6R1)
+
 Cuts raw drone clips (DJI, HLG) into **separate homogeneous pieces** for stock footage: drops jerks,
 cuts at direction and speed changes, grades to Rec.709 and exports every piece as its own file
 (HEVC 10-bit). Nothing is stitched together: one piece, one file.
@@ -26,7 +28,10 @@ python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
 ./dd cut    ~/Footage/trip     # scan + export in one go (--dry-run only shows the cuts)
 ```
 
-Cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump 1.8`), export ones with
+Strictness presets set all detector thresholds at once: `--preset strict | balanced | lenient`
+(balanced is the default; length params are not touched). On the page they are buttons above the params.
+
+Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump 1.8`), export ones with
 `--bitrate 130M --jobs 4 --encoder x265 --force`. `./dd <command> -h` lists all flags.
 
 ## The plan: one JSON, both output and input

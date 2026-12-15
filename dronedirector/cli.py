@@ -22,6 +22,8 @@ def add_common(sp, params=False):
     sp.add_argument("--reset", action="store_true", help="ignore the plan's params and edits")
     if params:
         g = sp.add_argument_group("cutting params (default: from the plan)")
+        g.add_argument("--preset", choices=list(segment.PRESETS),
+                       help="strictness preset for detector thresholds; single flags below override it")
         for k, v in segment.DEFAULTS.items():
             grp, short, about = segment.PARAM_INFO[k]
             g.add_argument(f"--{k.replace('_', '-')}", type=float, default=None,
@@ -41,8 +43,9 @@ def open_project(a):
     pr = Project(a.folder, a.plan, reset=a.reset)
     upd = {}
     params = {k: getattr(a, k, None) for k in segment.DEFAULTS}
-    if any(v is not None for v in params.values()):
-        upd["params"] = {**pr.params, **{k: v for k, v in params.items() if v is not None}}
+    preset = segment.PRESETS.get(getattr(a, "preset", None) or "", {})
+    if preset or any(v is not None for v in params.values()):
+        upd["params"] = {**pr.params, **preset, **{k: v for k, v in params.items() if v is not None}}
     ex = {k: getattr(a, k, None) for k in ("out", "jobs", "encoder", "bitrate", "crf")}
     if any(v is not None for v in ex.values()):
         upd["export"] = {k: v for k, v in ex.items() if v is not None}
