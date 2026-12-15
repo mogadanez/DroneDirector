@@ -1,0 +1,52 @@
+# Privacy
+
+DroneDirector works offline. Your video never leaves your computer, and nothing is sent anywhere unless
+you turn it on. The start screen (**Open…** in the toolbar) has two options, both **off by default**, and
+**What exactly is sent** next to them shows the real data before you decide.
+
+## Anonymous usage statistics and error reports
+
+When on:
+
+- **Usage events** go to Google Analytics 4: the app was opened, a folder was opened or scanned, an
+  export finished, params, presets or export settings were changed, a marker was allowed or a piece was
+  edited. Each event carries only counts, timings and setting names (for example: 21 clips, 26 pieces,
+  8.6 minutes of video, codec h264). The events are linked by a random install id, plus the app and macOS
+  versions.
+- **Error reports** go to Sentry: the error message and the stack trace, the app and macOS versions and
+  the install id. Your home folder is replaced by `~`. The computer name and local variables are not sent.
+
+No file names, folder paths, video, frames, GPS or personal data are sent.
+
+## Cutting data
+
+When on, after each export the app uploads the folder's cutting data to Pack4Back
+([pack4back.com](https://pack4back.com)), where it is used only to tune DroneDirector's detectors and presets.
+It contains:
+
+- the per-frame camera motion measured by the analysis (shift, rotation, zoom, tracking quality);
+- the markers the detectors found, the pieces and your corrections: allowed markers, moved, added and
+  excluded pieces;
+- the params, the preset and the export settings;
+- per clip: frame rate, duration, resolution, codec, colour transfer and the camera model tag (for
+  example "DJI Air3s");
+- the install id, a random id of the folder and the app and macOS versions.
+
+It contains no video, frames, file names, folder paths, capture times or GPS. Data that has not changed since
+the last upload is not sent again. If the upload fails, it waits on your computer and is retried the next time
+the app starts.
+
+## Feedback
+
+**Send feedback** (start screen and the help panel) sends your message to the developer through Sentry, with
+the email address if you enter one, and the last part of the app log if you leave that box ticked (the log has
+no video; your home folder is replaced by `~`).
+
+## Your data
+
+Turn either option off at any time; nothing more is sent. To have your cutting data deleted, open an issue at
+[github.com/mogadanez/DroneDirector](https://github.com/mogadanez/DroneDirector/issues) with the install id shown
+on the start screen.
+
+Builds made from this source code without the project's keys send nothing at all and do not show these
+options.

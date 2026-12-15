@@ -43,6 +43,7 @@ async function api(path, body) {
 }
 function setPayload(p) {
   S.plan = p.plan; S.meta = p.meta;
+  if (p.telemetry) S.tele = p.telemetry;
   if ("job" in p) setJob(p.job);
   render();
 }
@@ -545,6 +546,7 @@ async function startJob(path, body) {
 
 // --- keys ------------------------------------------------------------------
 document.addEventListener("keydown", (ev) => {
+  if (document.querySelector("dialog[open]")) return;
   if (ev.key === "Escape" && helpOpen()) { closeHelp(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   if (!S.plan || !$("#start").hidden) return;
@@ -572,8 +574,10 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=8")).text();
+    box.innerHTML = await (await fetch("/help.html?v=9")).text();
     $("#helpClose").onclick = closeHelp;
+    const fb = $("#btnFeedback");
+    if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
     box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
       const a = ev.target.closest("a[href^='#']");
       if (!a) return;
@@ -610,6 +614,7 @@ function renderStart() {
         S.recent = (await api("/api/recent/remove", { folder: r.folder })).recent; renderStart();
       } }, "×")));
   }
+  renderShare();
   const back = $("#btnBack");
   back.hidden = !S.plan;
   if (S.plan) back.textContent = `← Back to ${S.plan.folder.split("/").pop()}`;
@@ -630,10 +635,68 @@ function bindStart() {
   $("#folder").onclick = () => showStart(true);
 }
 
+// --- data sharing (opt-in), feedback, error reports ----------------------------
+function renderShare() {
+  const t = S.tele; if (!t) return;
+  const a = t.available;
+  $("#share").hidden = !(a.usage || a.data);
+  $("#optUsageRow").hidden = !a.usage; $("#optDataRow").hidden = !a.data;
+  $("#optUsage").checked = t.usage; $("#optData").checked = t.data;
+  $("#installId").textContent = t.install_id;
+  $("#privacyLink").href = t.privacy;
+  $("#btnFeedback2").hidden = !a.feedback;
+}
+async function setConsent(update) {
+  try { S.tele = await api("/api/telemetry", update); } catch (e) { toast(e.message); }
+  renderShare();
+}
+async function showSample() {
+  const box = $("#sampleBody"); box.innerHTML = "";
+  try {
+    const r = await api("/api/telemetry/sample"), a = S.tele.available;
+    const pre = (o) => h("pre", {}, JSON.stringify(o, null, 1));
+    if (a.usage) box.append(h("h4", {}, "Usage statistics: one event, for example"), pre(r.usage),
+      h("p", { class: "muted" }, "Plus crash reports with the error and the stack trace (your home folder is replaced by ~)."));
+    if (a.data) box.append(h("h4", {}, "Cutting data for the open folder (motion curves shortened here)"),
+      r.data ? pre(r.data) : h("p", { class: "muted" }, "Open a folder to see its data."));
+  } catch (e) { box.append(h("p", {}, e.message)); }
+  $("#sample").showModal();
+}
+function openFeedback() {
+  $("#fbText").value = ""; $("#fbSend").disabled = false;
+  $("#feedback").showModal(); $("#fbText").focus();
+}
+async function sendFeedback() {
+  const text = $("#fbText").value.trim();
+  if (!text) { $("#fbText").focus(); return; }
+  $("#fbSend").disabled = true;
+  try {
+    await api("/api/feedback", { text, email: $("#fbEmail").value.trim(), log: $("#fbLog").checked });
+    $("#feedback").close(); toast("Thanks! Your feedback was sent.");
+  } catch (e) { toast(e.message); $("#fbSend").disabled = false; }
+}
+function bindShare() {
+  $("#optUsage").onchange = (ev) => setConsent({ usage: ev.target.checked });
+  $("#optData").onchange = (ev) => setConsent({ data: ev.target.checked });
+  $("#showSample").onclick = (ev) => { ev.preventDefault(); showSample(); };
+  $("#sampleClose").onclick = () => $("#sample").close();
+  $("#btnFeedback2").onclick = openFeedback;
+  $("#fbCancel").onclick = () => $("#feedback").close();
+  $("#fbSend").onclick = sendFeedback;
+}
+let errCount = 0;
+function reportError(message, stack) {
+  if (++errCount > 10) return;
+  fetch("/api/error", { method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ message: String(message || ""), stack: String(stack || ""), url: location.pathname }) }).catch(() => {});
+}
+addEventListener("error", (ev) => reportError(ev.message, ev.error && ev.error.stack));
+addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reason.message || ev.reason, ev.reason && ev.reason.stack));
+
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent;
-  bindStart();
+  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry;
+  bindStart(); bindShare();
   if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
@@ -650,4 +713,4 @@ async function init() {
   video.addEventListener("timeupdate", updatePlayhead);
   requestAnimationFrame(tick);
 }
-init().catch((e) => toast(e.message));
+init().catch((e) => { toast(e.message); reportError(e.message, e.stack); });

@@ -23,6 +23,20 @@ if [[ ! -x $PY ]]; then $UV venv .venv-build --python 3.12; fi
 $UV pip install -q --python $PY -r requirements-app.txt
 $PY packaging/make_icon.py
 
+# Optional telemetry keys (see dronedirector/telemetry.py): each feature is off without its key.
+$PY - <<'PYEOF'
+import json, os
+keys = dict(ga_id="DD_GA_ID", ga_secret="DD_GA_SECRET", sentry_dsn="DD_SENTRY_DSN",
+            upload_url="DD_UPLOAD_URL", upload_key="DD_UPLOAD_KEY")
+c = {k: os.environ[v] for k, v in keys.items() if os.environ.get(v)}
+f = "build/config.json"
+if c:
+    json.dump(c, open(f, "w"))
+elif os.path.exists(f):
+    os.remove(f)
+print("telemetry keys:", ", ".join(sorted(c)) or "none")
+PYEOF
+
 rm -rf dist/DroneDirector dist/DroneDirector.app
 $PY -m PyInstaller --noconfirm --clean --log-level WARN \
     --distpath dist --workpath build/pyinstaller packaging/DroneDirector.spec

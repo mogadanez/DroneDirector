@@ -50,6 +50,15 @@ secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`, `AS
 (see the workflow header); without them the release is an ad-hoc signed pre-release. "Run workflow"
 in the Actions tab builds without releasing (the dmg is kept as an artifact for 14 days).
 
+### Telemetry (opt-in)
+
+Usage statistics (Google Analytics 4), error reports and feedback (Sentry) and cutting-data uploads
+(to Pack4Back, [docs/ingest-api.md](docs/ingest-api.md)) are each off until the user turns them on, and
+are compiled in only when their keys exist: repository secrets `DD_GA_ID`, `DD_GA_SECRET`,
+`DD_SENTRY_DSN`, `DD_UPLOAD_URL`, `DD_UPLOAD_KEY` (or the same environment variables for a local build
+or `dd ui`). A build without them sends nothing and hides the options. What is collected:
+[PRIVACY.md](PRIVACY.md).
+
 ffmpeg inside the app is LGPL 2.1+, unmodified; its license and build flags are in
 `DroneDirector.app/Contents/Resources/licenses/`.
 
@@ -167,4 +176,8 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 <folder>/.dronedirector/proxy/     player proxies for the page
 <folder>/.dronedirector/luts/      LUT of every exported piece
 <folder>/cuts/                     <clip>_NN.mp4, segments.csv, _preview/
+~/Library/Application Support/DroneDirector/   recent folders, settings (data-sharing choices), outbox
+~/Library/Logs/DroneDirector/                  app log
 ```
+
+<sub>Powered by [Pack4Back](https://pack4back.com).</sub>

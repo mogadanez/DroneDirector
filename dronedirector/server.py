@@ -4,11 +4,12 @@ import mimetypes
 import re
 import socketserver
 import threading
+import time
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import export, ffbin, jobs, recent, segment
+from . import export, ffbin, jobs, recent, segment, telemetry
 from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -47,7 +48,8 @@ class App:
     def payload(self, plan=None):
         pr = self.project
         return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
-                    meta=self.meta(), job=self.job.state() if self.job else None)
+                    meta=self.meta(), job=self.job.state() if self.job else None,
+                    telemetry=telemetry.state())
 
     def busy(self):
         return bool(self.job and self.job.running)
@@ -66,6 +68,9 @@ class App:
             pr.compute()
             self.project, self.job = pr, None
         recent.add(pr.folder)
+        s = pr.plan["summary"]
+        telemetry.event("folder_opened", clips=s["clips"], pieces=s["pieces"],
+                        analyzed=sum(c["analyzed"] for c in pr.plan["clips"]))
         self.autoscan()
 
     def autoscan(self):
@@ -75,11 +80,57 @@ class App:
             self.start("scan", jobs.scan, True, False)
 
     def start(self, kind, fn, *args):
+        def body(job, pr, *a):
+            t, err = time.time(), None
+            try:
+                fn(job, pr, *a)
+            except Exception as e:
+                err = e
+                raise
+            finally:
+                job_done(kind, pr, time.time() - t, err)
         with self.lock:
             if self.job and self.job.running:
                 raise RuntimeError(f"already running: {self.job.kind}")
-            self.job = jobs.Job(kind, echo=True).run(fn, self.need(), *args)
+            self.job = jobs.Job(kind, echo=True).run(body, self.need(), *args)
             return self.job.state()
+
+    def apply(self, data):
+        """Edits from the page, with usage events for what changed."""
+        pr = self.need()
+        old_p, old_x = dict(pr.params), dict(pr.export)
+        old_e = {stem: {k: len(v) for k, v in pr.edits.get(stem, {}).items()}
+                 for stem in (data.get("edits") or {})}
+        plan = pr.apply(data)
+        changed = sorted(k for k in pr.params if pr.params[k] != old_p.get(k))
+        if changed:
+            telemetry.event("params_changed", names=",".join(changed)[:100], count=len(changed),
+                            preset=telemetry._preset(pr.params) or "custom")
+        if pr.export != old_x:
+            telemetry.event("export_settings", codec=pr.export["codec"], encoder=pr.export["encoder"],
+                            bitrate="source" if pr.export["bitrate"] == "source" else "fixed")
+        for stem, before in old_e.items():
+            for k, n in ((k, len(v)) for k, v in pr.edits.get(stem, {}).items()):
+                if n != before.get(k, 0):
+                    telemetry.event("edit", kind=k, delta=n - before.get(k, 0))
+        return plan
+
+
+def job_done(kind, pr, elapsed, err):
+    s = (pr.plan or {}).get("summary") or {}
+    telemetry.event(f"{kind}_done", ok=int(err is None), seconds=round(elapsed),
+                    clips=s.get("clips"), pieces=s.get("pieces"), exported=s.get("exported"),
+                    video_min=round(s.get("seconds", 0) / 60, 1),
+                    codec=pr.export["codec"] if kind == "export" else None,
+                    encoder=pr.export["encoder"] if kind == "export" else None)
+    if kind == "export" and err is None and s.get("exported"):
+        telemetry.upload_folder(pr, "export")
+
+
+def log_file():
+    from .gui import LOG_DIR
+    f = LOG_DIR / "dronedirector.log"
+    return f if f.exists() else None
 
 
 def make_handler(app):
@@ -146,6 +197,13 @@ def make_handler(app):
                     return self.send(200, app.payload())
                 if p == "/api/job":
                     return self.send(200, app.job.state() if app.job else None)
+                if p == "/api/telemetry/sample":    # what exactly would be sent
+                    pr = app.project
+                    return self.send(200, dict(
+                        usage=dict(name="export_done", params=dict(
+                            ok=1, seconds=212, clips=21, pieces=26, exported=26, video_min=8.6,
+                            codec="h264", encoder="auto")),
+                        data=telemetry.cuts_payload(pr, sample=True) if pr else None))
                 m = re.fullmatch(r"/video/([\w.-]+)\.mp4", p)
                 if m:
                     f = app.need().proxy_file(m.group(1))
@@ -173,7 +231,17 @@ def make_handler(app):
                     recent.remove(data["folder"])
                     return self.send(200, dict(recent=recent.load()))
                 if p == "/api/plan":          # params and edits -> recompute and write the JSON
-                    return self.send(200, app.payload(app.need().apply(data)))
+                    return self.send(200, app.payload(app.apply(data)))
+                if p == "/api/telemetry":     # consent from the start screen
+                    return self.send(200, telemetry.set_consent(data.get("usage"), data.get("data")))
+                if p == "/api/feedback":
+                    eid = telemetry.feedback(data.get("text", ""), data.get("email", ""),
+                                             bool(data.get("log", True)), log_file())
+                    return self.send(200, dict(id=eid))
+                if p == "/api/error":         # window.onerror of the page
+                    telemetry.report_js(data.get("message", ""), data.get("stack", ""),
+                                        data.get("url", ""))
+                    return self.send(200, {})
                 if p == "/api/whatif":
                     return self.send(200, app.need().whatif(data["stem"], data["marker"]))
                 if p == "/api/export":
@@ -188,6 +256,7 @@ def make_handler(app):
             except RuntimeError as e:
                 self.send(409, dict(error=str(e)))
             except Exception as e:  # noqa: BLE001
+                telemetry.capture(e)
                 self.send(500, dict(error=str(e)))
 
     return H
@@ -215,6 +284,7 @@ def make_server(app, port=8765):
 
 def serve(project, port=8765, open_browser=True):
     app = App(project)
+    telemetry.start(gui=False)
     if project:
         project.compute()
         app.autoscan()

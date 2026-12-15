@@ -7,7 +7,7 @@
   <a href="#h-idea">The idea</a> · <a href="#h-timeline">Reading a timeline</a> · <a href="#h-markers">Markers</a> ·
   <a href="#h-pieces">Pieces</a> · <a href="#h-thresholds">How thresholds work</a> · <a href="#h-params">Params</a> ·
   <a href="#h-moderate">Moderating</a> · <a href="#h-plan">The plan file</a> · <a href="#h-export">Export</a> ·
-  <a href="#h-keys">Keys</a>
+  <a href="#h-privacy">Feedback</a> · <a href="#h-keys">Keys</a>
 </nav>
 
 <section id="h-idea">
@@ -24,7 +24,7 @@
       dropped, too-long ones are split.</li>
     <li><b>Moderation</b> (this page). You check the decisions, allow markers you disagree with, move bounds,
       add or remove pieces.</li>
-    <li><b>Export.</b> Every enabled piece is graded from HLG to Rec.709 and written as HEVC 10-bit.</li>
+    <li><b>Export.</b> Every enabled piece is graded from HLG to Rec.709 and written in the chosen codec (H.264 8-bit or HEVC 10-bit).</li>
   </ol>
 </section>
 
@@ -214,6 +214,15 @@
   </ul>
 </section>
 
+<section id="h-privacy">
+  <h3>Feedback and data sharing</h3>
+  <p>Nothing leaves your computer unless you turn it on. The start screen (<b>Open…</b> in the toolbar) has two
+    options, both off by default: anonymous usage statistics with crash reports, and sharing cutting data
+    (motion curves, markers, pieces and your corrections, never video, file names, paths or GPS) to tune the
+    detectors. <b>What exactly is sent</b> there shows the real data. <b>Send feedback</b> below reaches the
+    developer directly, optionally with the app log.</p>
+</section>
+
 <section id="h-keys">
   <h3>Keys</h3>
   <table class="keys-table">
@@ -224,3 +233,8 @@
     <tr><td><kbd>?</kbd></td><td>open this help; <kbd>Esc</kbd> closes it</td></tr>
   </table>
 </section>
+
+<div class="help-foot">
+  <button id="btnFeedback" hidden>Send feedback…</button>
+  <span class="powered">Powered by <a href="https://pack4back.com" target="_blank" rel="noopener">Pack4Back</a></span>
+</div>

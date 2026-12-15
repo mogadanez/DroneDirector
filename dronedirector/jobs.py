@@ -5,7 +5,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import analyze, export, ffbin
+from . import analyze, export, ffbin, telemetry
 
 
 def fmt(sec):
@@ -45,6 +45,7 @@ class Job:
                 self.error = str(e)
                 self.say(f"ERROR: {e}")
                 traceback.print_exc(file=sys.stderr)
+                telemetry.capture(e)
             finally:
                 self.running, self.finished = False, time.time()
         if background:

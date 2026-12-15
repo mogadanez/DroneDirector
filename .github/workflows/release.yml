@@ -7,6 +7,11 @@
 #   ASC_KEY_P8           base64 of the App Store Connect API key (AuthKey_XXXX.p8)
 #   ASC_KEY_ID           the key id (XXXX)
 #   ASC_ISSUER_ID        the issuer id (uuid)
+#
+# Optional telemetry keys, each feature is hidden in the app without its secret:
+#   DD_GA_ID, DD_GA_SECRET          Google Analytics 4 web stream: measurement id, Measurement Protocol secret
+#   DD_SENTRY_DSN                   Sentry project DSN (error reports, feedback)
+#   DD_UPLOAD_URL, DD_UPLOAD_KEY    cutting-data endpoint and its key (docs/ingest-api.md)
 name: release
 
 on:
@@ -84,6 +89,12 @@ jobs:
           echo "NOTARY_ISSUER=${{ secrets.ASC_ISSUER_ID }}" >> $GITHUB_ENV
 
       - name: Build
+        env:                          # optional telemetry keys; a missing one turns its feature off
+          DD_GA_ID: ${{ secrets.DD_GA_ID }}
+          DD_GA_SECRET: ${{ secrets.DD_GA_SECRET }}
+          DD_SENTRY_DSN: ${{ secrets.DD_SENTRY_DSN }}
+          DD_UPLOAD_URL: ${{ secrets.DD_UPLOAD_URL }}
+          DD_UPLOAD_KEY: ${{ secrets.DD_UPLOAD_KEY }}
         run: scripts/build_app.sh
 
       - name: Gatekeeper check

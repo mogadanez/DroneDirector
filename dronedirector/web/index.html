@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=8">
+<link rel="stylesheet" href="/style.css?v=9">
 </head>
 <body>
 <section id="start" hidden>
@@ -20,6 +20,25 @@
     <p id="startMsg" class="muted"></p>
     <h3 id="recentTitle">Recent folders</h3>
     <div id="recent"></div>
+    <div id="share" hidden>
+      <h3>Help improve DroneDirector</h3>
+      <label class="opt" id="optUsageRow"><input type="checkbox" id="optUsage">
+        <span><b>Anonymous usage statistics and error reports</b>
+        <small>Which features are used (scan, export, presets, codec), counts and timings, and crash reports,
+          via Google Analytics and Sentry. No file names, folder paths or video.</small></span></label>
+      <label class="opt" id="optDataRow"><input type="checkbox" id="optData">
+        <span><b>Share cutting data to improve the detector</b>
+        <small>After an export: camera-motion curves, markers, pieces and your corrections. No video, frames,
+          file names, folder paths or GPS. Stored by <a href="https://pack4back.com" target="_blank" rel="noopener">Pack4Back</a>.</small></span></label>
+      <p class="share-links muted">Off by default, change it here any time (Open… in the toolbar).
+        <a href="#" id="showSample">What exactly is sent</a> ·
+        <a id="privacyLink" href="#" target="_blank" rel="noopener">Privacy</a> ·
+        install id <code id="installId" title="Quote it to ask for your data to be deleted"></code></p>
+    </div>
+    <p class="start-foot">
+      <button id="btnFeedback2" class="feedback-btn" hidden>Send feedback…</button>
+      <span class="powered">Powered by <a href="https://pack4back.com" target="_blank" rel="noopener">Pack4Back</a></span>
+    </p>
   </div>
 </section>
 <header id="top">
@@ -67,7 +86,21 @@
 </main>
 <div id="helpShade" hidden></div>
 <aside id="help" hidden></aside>
+<dialog id="feedback">
+  <form method="dialog" id="feedbackForm">
+    <h3>Send feedback</h3>
+    <p class="muted">A bug, an idea, a wrong cut: anything helps. It goes to the developer through Sentry.</p>
+    <textarea id="fbText" rows="7" placeholder="What happened, or what would you like to see?"></textarea>
+    <input id="fbEmail" type="email" placeholder="Email for a reply (optional)">
+    <label class="fb-log"><input type="checkbox" id="fbLog" checked> Attach the app log (no video; your home folder is shown as ~)</label>
+    <div class="dlg-actions"><button type="button" id="fbCancel">Cancel</button><button type="button" id="fbSend" class="primary">Send</button></div>
+  </form>
+</dialog>
+<dialog id="sample">
+  <div class="dlg-head"><h3>What is sent</h3><button id="sampleClose">×</button></div>
+  <div id="sampleBody"></div>
+</dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=8"></script>
+<script src="/app.js?v=9"></script>
 </body>
 </html>

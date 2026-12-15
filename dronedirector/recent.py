@@ -12,7 +12,9 @@ MAX = 12
 
 
 def support_dir():
-    if sys.platform == "darwin":
+    if os.environ.get("DD_SUPPORT_DIR"):          # tests
+        d = Path(os.environ["DD_SUPPORT_DIR"])
+    elif sys.platform == "darwin":
         d = Path.home() / "Library" / "Application Support" / "DroneDirector"
     else:
         d = Path(os.environ.get("XDG_CONFIG_HOME", Path.home() / ".config")) / "dronedirector"

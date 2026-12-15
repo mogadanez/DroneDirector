@@ -1,6 +1,7 @@
 """A project is a folder of clips. The cutting plan is one JSON (output, and input of the next run).
 
-<folder>/dronedirector.json         plan: params, edits, markers, pieces
+<folder>/dronedirector.json         plan: params, edits, markers, pieces; folder_id (random,
+                                    groups this folder's cutting-data uploads, see telemetry.py)
 <folder>/.dronedirector/cache/      camera motion (npz)
 <folder>/.dronedirector/proxy/      light copies for the page player
 <folder>/.dronedirector/luts/       LUTs of exported pieces
@@ -14,6 +15,7 @@ User edits per clip (clips[].edits):
 import csv
 import json
 import threading
+import uuid
 from datetime import datetime
 from pathlib import Path
 
@@ -49,8 +51,10 @@ class Project:
         self.edits = {}
         self._sig = {}
         self.plan = None
+        self.folder_id = None
         if self.plan_path.exists() and not reset:
             self._load(json.loads(self.plan_path.read_text()))
+        self.folder_id = self.folder_id or str(uuid.uuid4())
 
     # --- paths -----------------------------------------------------------------
     @property
@@ -76,6 +80,7 @@ class Project:
 
     # --- load / save -----------------------------------------------------------
     def _load(self, data):
+        self.folder_id = data.get("folder_id")
         self.params.update({k: float(v) for k, v in data.get("params", {}).items()
                             if k in segment.DEFAULTS})
         self.export.update({k: v for k, v in data.get("export", {}).items() if k in EXPORT_DEFAULTS})
@@ -174,7 +179,7 @@ class Project:
                 clips.append(cp)
             on = [s for c in clips for s in c["segments"] if s["enabled"]]
             self.plan = dict(
-                version=VERSION, tool="DroneDirector",
+                version=VERSION, tool="DroneDirector", folder_id=self.folder_id,
                 computed=datetime.now().isoformat(timespec="seconds"),
                 folder=str(self.folder), params=self.params, export=self.export,
                 summary=dict(clips=len(clips), pieces=len(on),
