@@ -153,7 +153,7 @@ def export_all(job, project, force=False):
             job.done += seg["dur"]
             el = time.time() - t0
             eta = el / job.done * (left - job.done) if job.done else 0
-            job.say(f"  done {name} ({seg['dur']:.0f} s, {seg['motion']})  "
+            job.say(f"  done {name} ({seg['dur']:.0f} s, {seg['motion']}, {row['bitrate']})  "
                     f"[{job.done:.0f}/{left:.0f} s, elapsed {fmt(el)}, left ≈ {fmt(eta)}]")
     project.compute()
     job.say(f"Done: {len(tasks) - errors} pieces in {out}" + (f", errors: {errors}" if errors else ""))

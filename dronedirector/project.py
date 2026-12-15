@@ -18,12 +18,12 @@ from datetime import datetime
 from pathlib import Path
 
 from . import segment
-from .export import row_matches
+from .export import row_matches, valid_bitrate
 
 VIDEO_EXT = {".mp4", ".mov"}
 PLAN_NAME = "dronedirector.json"
 VERSION = 1
-EXPORT_DEFAULTS = dict(out="cuts", codec="h264", encoder="auto", bitrate="100M", crf=16, jobs=3)
+EXPORT_DEFAULTS = dict(out="cuts", codec="h264", encoder="auto", bitrate="source", crf=16, jobs=3)
 
 
 def empty_edits():
@@ -95,9 +95,13 @@ class Project:
                 self.params.update({k: float(v) for k, v in data["params"].items()
                                     if k in segment.DEFAULTS})
             if "export" in data:
-                self.export.update({k: v for k, v in data["export"].items() if k in EXPORT_DEFAULTS})
-                self.export["jobs"] = int(self.export["jobs"])
-                self.export["crf"] = int(self.export["crf"])
+                ex = dict(self.export)
+                ex.update({k: v for k, v in data["export"].items() if k in EXPORT_DEFAULTS})
+                ex["jobs"], ex["crf"] = int(ex["jobs"]), int(ex["crf"])
+                ex["bitrate"] = str(ex["bitrate"]).strip() or "source"
+                if not valid_bitrate(ex["bitrate"]):
+                    raise ValueError(f"bitrate: 'source' or a number like 100M, not {ex['bitrate']!r}")
+                self.export = ex
             for stem, e in (data.get("edits") or {}).items():
                 ee = empty_edits()
                 ee.update({k: v for k, v in e.items() if k in ee})

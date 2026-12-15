@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=7">
+<link rel="stylesheet" href="/style.css?v=8">
 </head>
 <body>
 <section id="start" hidden>
@@ -40,7 +40,8 @@
     <span id="changed" class="muted"></span>
     <span class="group">
     <label>codec <select id="codec" title="H.264 8-bit: what most stock sites ask for. HEVC 10-bit: smaller files, more grading room."><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option></select></label>
-    <label>bitrate <input id="bitrate" size="5"></label>
+    <label title="source: from the source file (x1.7 for H.264, x1.2 for HEVC, 20-200M). Or a fixed number like 100M.">bitrate <input id="bitrate" size="6" list="bitrates" spellcheck="false"></label>
+    <datalist id="bitrates"><option value="source"><option value="80M"><option value="100M"><option value="150M"><option value="200M"></datalist>
     <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware</option><option value="sw">software</option></select></label>
     <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>
     <button id="btnExport" class="primary">Export</button>
@@ -67,6 +68,6 @@
 <div id="helpShade" hidden></div>
 <aside id="help" hidden></aside>
 <div id="toast" hidden></div>
-<script src="/app.js?v=7"></script>
+<script src="/app.js?v=8"></script>
 </body>
 </html>

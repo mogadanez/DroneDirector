@@ -4,6 +4,7 @@ and player proxies.
 """
 import csv
 import json
+import re
 import subprocess
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -13,9 +14,43 @@ import numpy as np
 from . import ffbin, grade
 from .ffbin import FFMPEG, FFPROBE
 
-CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "grade", "exposure_stops"]
+CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "bitrate", "grade", "exposure_stops"]
 CODECS = {"h264": "H.264 8-bit", "hevc": "HEVC 10-bit"}
 SW_ENCODER = {"h264": "libx264", "hevc": "libx265"}
+
+
+# bitrate "source": source video bitrate x factor. H.264 needs ~1.5-2x the bits of HEVC for the same
+# quality, and a re-encode needs some headroom even in the same codec.
+SOURCE_FACTOR = {"h264": 1.7, "hevc": 1.2}
+BITRATE_MIN, BITRATE_MAX = 20, 200            # Mbit/s (H.264 High level 5.2 allows 240)
+BITRATE_RE = re.compile(r"^\d+(\.\d+)?[kKmM]?$")
+
+
+def valid_bitrate(v):
+    return v == "source" or bool(BITRATE_RE.match(str(v)))
+
+
+def source_bitrate(src):
+    """Video stream bitrate of the source in bit/s (format bitrate as a fallback), or None."""
+    for entries in ("stream=bit_rate", "format=bit_rate"):
+        out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries", entries,
+                              "-of", "default=nw=1:nk=1", str(src)], capture_output=True, text=True).stdout
+        try:
+            return int(out.split()[0])
+        except (ValueError, IndexError):
+            continue
+    return None
+
+
+def resolve_bitrate(src, codec, setting):
+    """The -b:v value for the hardware encoder: a fixed one as is, 'source' from the source file."""
+    if setting != "source":
+        return str(setting)
+    b = source_bitrate(src)
+    if not b:
+        return "100M"
+    mbit = round(b / 1e6 * SOURCE_FACTOR[codec])
+    return f"{min(BITRATE_MAX, max(BITRATE_MIN, mbit))}M"
 
 
 def row_matches(row, seg, codec, out):
@@ -68,6 +103,7 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M", 
     luts.mkdir(parents=True, exist_ok=True)
     cube = luts / f"{name}.cube"
     grade.write_cube(cube, g)
+    bitrate = resolve_bitrate(src, codec, bitrate) if encoder == "vt" else ""
     fmt, enc_args = encode_args(codec, encoder, crf, bitrate)
     vf = to709_filter(cube, fmt=fmt)
     cmd = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox",
@@ -91,7 +127,7 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="100M", 
                     "[0:v]scale=640:-2[a];[1:v]scale=640:-2[b];[2:v]scale=640:-2[c];[a][b][c]hstack=3",
                     "-frames:v", "1", "-q:v", "3", str(prev)], check=True)
     return dict(file=dst.name, source=Path(src).name, start=seg["start"], end=seg["end"],
-                dur=seg["dur"], motion=seg["motion"], codec=codec, grade=json.dumps(g.to_dict()),
+                dur=seg["dur"], motion=seg["motion"], codec=codec, bitrate=bitrate or f"crf {crf}", grade=json.dumps(g.to_dict()),
                 exposure_stops=round(info["stops"], 2))
 
 

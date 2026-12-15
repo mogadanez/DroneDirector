@@ -67,7 +67,7 @@ Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump
 ```jsonc
 {
   "params":  { "min_len": 8, "jerk": 0.02, ... },        // detector thresholds
-  "export":  { "out": "cuts", "codec": "h264", "encoder": "auto", "bitrate": "100M", "jobs": 3 },
+  "export":  { "out": "cuts", "codec": "h264", "encoder": "auto", "bitrate": "source", "jobs": 3 },
   "summary": { "pieces": 27, "seconds": 504.4, "exported": 27, "markers": 198 },
   "clips": [{
     "file": "DJI_..._0454_D.MP4", "duration": 17.5,
@@ -134,7 +134,10 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 - `codec`: **H.264** High 8-bit (default: what most stock sites, Amazing Aerial included, ask for)
   or **HEVC** Main10 (smaller files, more grading room). Rec.709 tags, `creation_time` = shooting
   time + piece start, no audio and no DJI metadata.
-- Encoding is hardware (VideoToolbox, 100 Mbit/s): ≈ 1.3 min of work per minute of video with 3 jobs.
+- `bitrate: source` (default) takes the source clip's bitrate ×1.7 for H.264 or ×1.2 for HEVC,
+  within 20–200 Mbit/s (a 75 Mbit/s Air 3S clip → ≈ 128M H.264); a fixed value like `100M` is used
+  as is. The value used is written to `segments.csv`.
+- Encoding is hardware (VideoToolbox): ≈ 1.3 min of work per minute of video with 3 jobs.
   `encoder: sw` uses x264 / x265 (CRF 16) when the ffmpeg has them (Homebrew's does, the app's
   LGPL build does not). macOS gives no hardware encoder to an x86 ffmpeg under Rosetta.
 - A piece counts as exported when a file with the same bounds and codec is in `cuts/`; changing

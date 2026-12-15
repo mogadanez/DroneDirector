@@ -47,7 +47,7 @@ function setPayload(p) {
   render();
 }
 async function save(update) {
-  try { setPayload(await api("/api/plan", update)); } catch (e) { toast(e.message); }
+  try { setPayload(await api("/api/plan", update)); } catch (e) { toast(e.message); if (S.plan) render(); }
 }
 const saveEdits = (clip, edits) => save({ edits: { [clip.stem]: edits } });
 
@@ -572,7 +572,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=7")).text();
+    box.innerHTML = await (await fetch("/help.html?v=8")).text();
     $("#helpClose").onclick = closeHelp;
     box.addEventListener("click", (ev) => {        // in-panel links scroll the panel only
       const a = ev.target.closest("a[href^='#']");
