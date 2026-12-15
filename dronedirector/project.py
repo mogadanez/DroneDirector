@@ -140,7 +140,8 @@ class Project:
             return dict(stem=clip.stem, file=clip.name, analyzed=False, edits=edits,
                         markers=[], segments=[])
         sg, fps, dur = sig
-        markers, auto = segment.detect(sg, fps, p, edits["allow"])
+        taken = [(pin["start"], pin["end"]) for pin in edits["pinned"]]
+        markers, auto = segment.detect(sg, fps, p, edits["allow"], taken)
         segs = []
         for i, pin in enumerate(edits["pinned"]):
             a = max(0, int(round(pin["start"] * fps)))
@@ -148,10 +149,7 @@ class Project:
             s, e = round(float(pin["start"]), 3), round(float(pin["end"]), 3)
             segs.append(dict(start=s, end=e, dur=round(e - s, 2), status="ok", kind="pinned",
                              pin=i, enabled=True, **segment.describe(sg, fps, a, b)))
-        for s in auto:
-            if any(overlap(s["start"], s["end"], x["start"], x["end"]) > 0.3 for x in segs
-                   if x["kind"] == "pinned"):
-                continue   # replaced by a manual piece
+        for s in auto:                      # built around the manual pieces (taken)
             s["kind"] = "auto"
             s["enabled"] = s["status"] == "ok" and not any(
                 overlap(s["start"], s["end"], x["start"], x["end"]) >= 0.5 * s["dur"]

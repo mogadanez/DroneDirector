@@ -233,12 +233,18 @@ def describe(sg, fps, a, b):
                 speed=round(float(sg["speed"][a:b].mean()), 4))
 
 
-def detect(sg, fps, p, allow=()):
-    """Markers and pieces of a clip. allow is the whitelist [{type, start, end}].
+def detect(sg, fps, p, allow=(), taken=()):
+    """Markers and pieces of a clip. allow is the whitelist [{type, start, end}]; taken are
+    [(start, end)] seconds held by manual pieces: auto pieces fill the time around them (with no
+    margin at their edges), so allowing a marker next to a manual piece grows the auto piece
+    up to it instead of losing it.
 
     Returns (markers, segments): segments are all candidates, status ok | short.
     """
     n = len(sg["speed"])
+    held = np.zeros(n, bool)
+    for t0, t1 in taken:
+        held[max(0, int(round(t0 * fps))):min(n, int(round(t1 * fps)))] = True
     det = detectors(sg, fps, p)
     gap = int(MERGE_GAP * fps)
     markers, bad = [], np.zeros(n, bool)
@@ -264,8 +270,8 @@ def detect(sg, fps, p, allow=()):
 
     trim = int(round(p["trim"] * fps))
     pieces = []
-    for a, b in runs(~bad):
-        a, b = a + (trim if a > 0 else 0), b - (trim if b < n else 0)
+    for a, b in runs(~(bad | held)):
+        a, b = a + (trim if a > 0 and bad[a - 1] else 0), b - (trim if b < n and bad[b] else 0)
         start = a
         while start < b:                     # gradual drift (off by default)
             cut = np.zeros(b - start, bool)
