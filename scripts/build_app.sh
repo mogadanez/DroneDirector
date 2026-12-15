@@ -25,10 +25,13 @@ $PY packaging/make_icon.py
 
 # Optional telemetry keys (see dronedirector/telemetry.py): each feature is off without its key.
 $PY - <<'PYEOF'
-import json, os
-keys = dict(ga_id="DD_GA_ID", ga_secret="DD_GA_SECRET", sentry_dsn="DD_SENTRY_DSN",
-            upload_url="DD_UPLOAD_URL", upload_key="DD_UPLOAD_KEY")
-c = {k: os.environ[v] for k, v in keys.items() if os.environ.get(v)}
+import json, os, sys
+from pathlib import Path
+sys.path.insert(0, ".")
+from dronedirector.telemetry import ENV, _read_env
+# telemetry.env (git-ignored) for local builds; DD_* environment variables win (CI)
+c = _read_env(Path("telemetry.env")) if Path("telemetry.env").exists() else {}
+c.update({k: os.environ[v] for k, v in ENV.items() if os.environ.get(v)})
 f = "build/config.json"
 if c:
     json.dump(c, open(f, "w"))

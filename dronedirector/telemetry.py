@@ -3,7 +3,8 @@ cutting-data uploads (see docs/ingest-api.md).
 
 Nothing is sent unless both hold:
   * the build has the keys: dronedirector/config.json in the app bundle (written by
-    scripts/build_app.sh from DD_* variables) or DD_* environment variables at run time;
+    scripts/build_app.sh from DD_* variables), DD_* environment variables at run time, or, when
+    running from the source tree, telemetry.env in the repository root (git-ignored);
   * the user turned the matching option on (start screen). Default: off.
 Feedback is sent only when the user presses Send.
 
@@ -61,11 +62,29 @@ def config():
                 c = {k: str(v) for k, v in json.loads(f.read_text()).items() if k in ENV and v}
             except (OSError, ValueError):
                 pass
+        local = Path(__file__).resolve().parent.parent / "telemetry.env"
+        if not getattr(sys, "frozen", False) and local.exists():
+            c.update(_read_env(local))
         for k, var in ENV.items():
             if os.environ.get(var):
                 c[k] = os.environ[var]
         _config = c
     return _config
+
+
+def _read_env(path):
+    """KEY=value lines (optional 'export', quotes, # comments) -> {config key: value}."""
+    names = {v: k for k, v in ENV.items()}
+    out = {}
+    for line in path.read_text().splitlines():
+        line = line.strip().removeprefix("export ").strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        var, val = (x.strip() for x in line.split("=", 1))
+        val = val.split(" #")[0].strip().strip("'\"")
+        if var in names and val:
+            out[names[var]] = val
+    return out
 
 
 def available():
