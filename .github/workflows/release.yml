@@ -1,0 +1,120 @@
+# Build DroneDirector.app on Apple Silicon; on a v* tag publish the dmg as a GitHub Release.
+#
+# Signing and notarization run when these repository secrets exist (otherwise the build is
+# ad-hoc signed and the release is marked as a pre-release):
+#   MACOS_CERT_P12       base64 of the exported "Developer ID Application" certificate (.p12)
+#   MACOS_CERT_PASSWORD  its export password
+#   ASC_KEY_P8           base64 of the App Store Connect API key (AuthKey_XXXX.p8)
+#   ASC_KEY_ID           the key id (XXXX)
+#   ASC_ISSUER_ID        the issuer id (uuid)
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:        # manual run: build and keep the dmg as a workflow artifact
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      HAS_CERT: ${{ secrets.MACOS_CERT_P12 != '' }}
+      HAS_NOTARY: ${{ secrets.ASC_KEY_P8 != '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version
+        run: |
+          VER=$(sed -nE 's/__version__ = "(.*)"/\1/p' dronedirector/__init__.py)
+          echo "VER=$VER" >> $GITHUB_ENV
+          if [[ $GITHUB_REF == refs/tags/* && $GITHUB_REF_NAME != "v$VER" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match __version__ $VER"; exit 1
+          fi
+
+      - name: Tools
+        run: brew install uv
+
+      - name: Cache ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/ffmpeg/bin
+            build/ffmpeg/LICENSE-ffmpeg.txt
+          key: ffmpeg-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_ffmpeg.sh') }}
+
+      - name: Signing keychain
+        if: env.HAS_CERT == 'true'
+        env:
+          P12: ${{ secrets.MACOS_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+        run: |
+          KC=$RUNNER_TEMP/signing.keychain-db
+          KC_PW=$(uuidgen)
+          security create-keychain -p "$KC_PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$KC_PW" "$KC"
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          curl -fsSL -o "$RUNNER_TEMP/DeveloperIDG2CA.cer" https://www.apple.com/certificateauthority/DeveloperIDG2CA.cer
+          security import "$RUNNER_TEMP/DeveloperIDG2CA.cer" -k "$KC" || true
+          security import "$RUNNER_TEMP/cert.p12" -k "$KC" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KC_PW" "$KC" > /dev/null
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          ID=$(security find-identity -v -p codesigning "$KC" | sed -nE 's/.*"(Developer ID Application[^"]+)".*/\1/p' | head -1)
+          [[ -n $ID ]] || { echo "::error::no Developer ID Application identity in MACOS_CERT_P12"; exit 1; }
+          echo "CODESIGN_IDENTITY=$ID" >> $GITHUB_ENV
+          echo "signing as: $ID"
+
+      - name: Notary key
+        if: env.HAS_CERT == 'true' && env.HAS_NOTARY == 'true'
+        env:
+          P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          echo "$P8" | base64 --decode > "$RUNNER_TEMP/AuthKey.p8"
+          echo "NOTARY_KEY=$RUNNER_TEMP/AuthKey.p8" >> $GITHUB_ENV
+          echo "NOTARY_KEY_ID=${{ secrets.ASC_KEY_ID }}" >> $GITHUB_ENV
+          echo "NOTARY_ISSUER=${{ secrets.ASC_ISSUER_ID }}" >> $GITHUB_ENV
+
+      - name: Build
+        run: scripts/build_app.sh
+
+      - name: Gatekeeper check
+        run: |
+          spctl -a -vv -t exec dist/DroneDirector.app || true
+          spctl -a -vv -t open --context context:primary-signature dist/DroneDirector-$VER.dmg || true
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DroneDirector-${{ env.VER }}
+          path: dist/DroneDirector-${{ env.VER }}.dmg
+          retention-days: 14
+
+      - name: GitHub Release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          DMG=dist/DroneDirector-$VER.dmg
+          if [[ -n ${NOTARY_KEY:-} ]]; then
+            NOTE="Signed and notarized. Apple Silicon (M1 or newer), macOS 12+. Open the dmg and drag DroneDirector to Applications."
+            FLAGS=()
+          else
+            NOTE="Not notarized: macOS blocks the first launch. Allow it in System Settings → Privacy & Security → Open Anyway, or run: xattr -dr com.apple.quarantine /Applications/DroneDirector.app"
+            FLAGS=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" "$DMG" --title "DroneDirector $VER" \
+            --notes "$NOTE" --generate-notes "${FLAGS[@]}"
+
+      - name: Clean up
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8"
+          security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true

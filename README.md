@@ -35,6 +35,21 @@ xcrun notarytool store-credentials dronedirector --key AuthKey_<KEYID>.p8 --key-
 CODESIGN_IDENTITY="Developer ID Application: <Name> (<TEAMID>)" NOTARY_PROFILE=dronedirector scripts/build_app.sh
 ```
 
+### Releases
+
+`.github/workflows/release.yml` builds the app on a GitHub macOS runner. Bump `__version__` in
+`dronedirector/__init__.py`, commit, then:
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+The workflow builds, signs and notarizes the dmg and publishes it as a GitHub Release
+([latest](https://github.com/mogadanez/DroneDirector/releases/latest)). Signing needs the repository
+secrets `MACOS_CERT_P12`, `MACOS_CERT_PASSWORD`, `ASC_KEY_P8`, `ASC_KEY_ID`, `ASC_ISSUER_ID`
+(see the workflow header); without them the release is an ad-hoc signed pre-release. "Run workflow"
+in the Actions tab builds without releasing (the dmg is kept as an artifact for 14 days).
+
 ffmpeg inside the app is LGPL 2.1+, unmodified; its license and build flags are in
 `DroneDirector.app/Contents/Resources/licenses/`.
 
