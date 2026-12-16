@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=15">
+<link rel="stylesheet" href="/style.css?v=16">
 </head>
 <body>
 <section id="start" hidden>
@@ -72,6 +72,7 @@
     <label>encoder <select id="encoder"><option value="auto">auto</option><option value="vt">hardware</option><option value="sw">software</option></select></label>
     <label>jobs <input id="jobs" type="number" min="1" max="8" style="width:3.2em"></label>
     <button id="btnExport" class="primary">Export</button>
+    <button id="btnDavinci" class="primary" hidden title="Put the exported pieces in a new DaVinci Resolve project, graded with your template, with a render job per piece queued">Prepare for DaVinci…</button>
     </span>
   </div>
   <div id="jobline" hidden><progress id="jobbar"></progress><span id="jobtext"></span></div>
@@ -126,11 +127,30 @@
     right after it; later changes stay in the list until you make a new one. ⌘Z / ⇧⌘Z: undo / redo.</p>
   <div id="historyList"></div>
 </dialog>
+<dialog id="davinci">
+  <div class="dlg-head"><h3>Prepare for DaVinci</h3><button id="dvClose">×</button></div>
+  <p class="muted">A new DaVinci Resolve project with the exported pieces on one timeline, each graded with your
+    template, and a render job per piece in the queue. Nothing is rendered yet: check the grade, then
+    <b>Render All</b> on the Deliver page. Needs Resolve Studio with Preferences › System › General ›
+    External scripting using = Local.</p>
+  <table class="dv">
+    <tr><td>Grade template</td><td><span id="dvTemplate" class="muted">not chosen</span>
+      <button id="dvPick" class="small">Choose…</button>
+      <div class="muted small-note">A still exported from Resolve's Gallery (right-click › Export…, .drx)</div></td></tr>
+    <tr><td>Render as</td><td><select id="dvPreset"></select>
+      <label id="dvBitrateRow">bitrate <input id="dvBitrate" size="9" list="bitrates" spellcheck="false"
+        title="source: from the exported piece (x1.7 from HEVC to H.264, 20-200M). Or a fixed number like 100M."></label></td></tr>
+    <tr><td>Colour tags</td><td><select id="dvColor"><option value="Rec.709">Rec.709</option><option value="Same as Project">Same as project</option></select></td></tr>
+    <tr><td>Render to</td><td><input id="dvOut" size="28" spellcheck="false"
+      title="A folder name is inside the export folder; a full path is used as it is"></td></tr>
+  </table>
+  <div class="dlg-actions"><button id="dvCancel">Cancel</button><button id="dvGo" class="primary">Prepare</button></div>
+</dialog>
 <dialog id="sample">
   <div class="dlg-head"><h3>What is sent</h3><button id="sampleClose">×</button></div>
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=16"></script>
+<script src="/app.js?v=19"></script>
 </body>
 </html>

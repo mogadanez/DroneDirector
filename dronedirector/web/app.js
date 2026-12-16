@@ -43,6 +43,7 @@ async function api(path, body) {
 }
 function setPayload(p) {
   S.plan = p.plan; S.meta = p.meta;
+  if (p.resolve) S.resolve = p.resolve;
   if (p.history) S.hist = p.history;
   if (p.telemetry) S.tele = p.telemetry;
   if (p.update) { S.update = p.update; renderUpdate(); }
@@ -87,6 +88,47 @@ function renderHistory() {
     class: `hi ${i === H.pos ? "cur" : ""} ${i > H.pos ? "undone" : ""}`,
     title: i === H.pos ? "The cuts are here now" : i > H.pos ? "Undone: click to redo up to here" : "Click to go back to right after this change",
     onclick: () => i !== H.pos && histGo("/api/history", { pos: i }) }, h("time", {}, fmtTime(x.t)), h("span", {}, x.label))).reverse());
+}
+// --- Prepare for DaVinci ----------------------------------------------------------
+function dvForm() {
+  return { template: S.dvTemplate || "", preset: $("#dvPreset").value,
+    bitrate: $("#dvBitrate").value.trim() || "source", color_tag: $("#dvColor").value, out: $("#dvOut").value.trim() || "graded" };
+}
+function dvRender() {
+  const t = S.dvTemplate;
+  $("#dvTemplate").textContent = t ? tilde(t) : "not chosen";
+  $("#dvTemplate").classList.toggle("muted", !t);
+  $("#dvBitrateRow").hidden = $("#dvPreset").value === "prores";
+  $("#dvGo").disabled = !t;
+}
+function openDavinci() {
+  const st = S.resolve.settings;
+  $("#dvPreset").replaceChildren(...Object.entries(S.resolve.presets).map(([k, label]) => h("option", { value: k }, label)));
+  S.dvTemplate = st.template;
+  $("#dvPreset").value = st.preset;
+  $("#dvBitrate").value = st.bitrate; $("#dvColor").value = st.color_tag; $("#dvOut").value = st.out;
+  dvRender();
+  $("#davinci").showModal();
+}
+async function dvPick() {
+  try {
+    const r = await api("/api/resolve/pick", {});
+    if (r.file) { S.dvTemplate = r.file; dvRender(); }
+  } catch (e) { toast(e.message); }
+}
+async function dvGo() {
+  try {
+    S.resolve = { ...S.resolve, settings: (await api("/api/resolve/settings", dvForm())).settings };
+    $("#davinci").close();
+    startJob("/api/resolve", dvForm());
+  } catch (e) { toast(e.message); }
+}
+function bindDavinci() {
+  $("#btnDavinci").onclick = openDavinci;
+  $("#dvPick").onclick = dvPick;
+  $("#dvGo").onclick = dvGo;
+  $("#dvCancel").onclick = $("#dvClose").onclick = () => $("#davinci").close();
+  $("#dvPreset").onchange = dvRender;
 }
 function openHistory() { $("#history").showModal(); renderHistory(); }
 
@@ -159,6 +201,7 @@ function renderHeader() {
   const todoSec = todo.reduce((a, x) => a + x.dur, 0);
   $("#btnExport").textContent = todo.length ? `Export ${todo.length} piece${todo.length === 1 ? "" : "s"} (${fmtDur(todoSec)})` : "All exported";
   $("#btnExport").title = `To ${tilde(S.meta.out)}. Pieces already exported with the same bounds are skipped, stale ones are deleted.`;
+  $("#btnDavinci").hidden = !(!todo.length && s.pieces > 0 && S.resolve && S.resolve.installed);
 }
 
 function renderLegend() {
@@ -611,12 +654,12 @@ function setJob(job) {
   S.job = job;
   const line = $("#jobline");
   const running = !!(job && job.running);
-  $("#btnExport").disabled = $("#btnScan").disabled = running;
+  $("#btnExport").disabled = $("#btnScan").disabled = $("#btnDavinci").disabled = running;
   if (!job) { line.hidden = true; return; }
   line.hidden = false;
   const bar = $("#jobbar");
   if (job.total > 0) { bar.max = job.total; bar.value = job.done; } else bar.removeAttribute("value");
-  const what = job.kind === "export" ? "Export" : "Analysis";
+  const what = { export: "Export", scan: "Analysis", resolve: "DaVinci" }[job.kind] || job.kind;
   $("#jobtext").textContent = tilde(running ? `${what}: ${job.status}` : `${what} ${job.error ? "failed: " + job.error : "finished"} in ${fmtDur(job.elapsed)}. ${job.status}`);
   $("#jobtext").title = tilde((job.log || []).join("\n"));
   bar.hidden = !running;
@@ -708,7 +751,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=16")).text();
+    box.innerHTML = await (await fetch("/help.html?v=17")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -858,7 +901,7 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update; S.hist = p.history;
+  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
   bindStart(); bindShare(); renderShare(); renderUpdate(); pollUpdate();
   if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
@@ -868,6 +911,7 @@ async function init() {
   $("#btnReanalyze").onclick = reanalyzeAll;
   $("#btnResetEdits").onclick = resetEdits;
   $("#btnUndo").onclick = undo; $("#btnRedo").onclick = redo;
+  bindDavinci();
   $("#btnHistory").onclick = openHistory; $("#historyClose").onclick = () => $("#history").close();
   $("#optSub").onchange = (ev) => save({ subfolders: ev.target.checked });
   NARROW.addEventListener("change", () => S.plan && renderRows());

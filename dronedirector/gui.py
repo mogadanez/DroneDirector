@@ -62,6 +62,12 @@ def main(argv=None):
         return res[0] if res else None
     app.picker = picker
 
+    def file_picker(start=None, ext=None):
+        types = (f"DaVinci grade still (*.{ext})",) if ext else ()
+        res = window.create_file_dialog(webview.FileDialog.OPEN, directory=start or "", file_types=types)
+        return res[0] if res else None
+    app.file_picker = file_picker
+
     def on_closing():
         # ask before quitting only while an export or scan runs
         window.confirm_close = app.busy()

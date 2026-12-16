@@ -75,6 +75,17 @@ def remove(folder):
     _write([it for it in _read() if it["folder"] != str(folder)])
 
 
+def pick_file_osascript(start=None, ext=None):
+    """Native macOS file dialog for the browser mode. None when cancelled."""
+    if sys.platform != "darwin":
+        return None
+    loc = f' default location (POSIX file "{start}")' if start and Path(start).is_dir() else ""
+    typ = f' of type {{"{ext}"}}' if ext else ""
+    script = f'POSIX path of (choose file with prompt "Grade template"{typ}{loc})'
+    r = subprocess.run(["osascript", "-e", script], capture_output=True, text=True)
+    return r.stdout.strip() or None if r.returncode == 0 else None
+
+
 def pick_folder_osascript(start=None):
     """Native macOS folder dialog for the browser mode (dd ui). None when cancelled."""
     if sys.platform != "darwin":

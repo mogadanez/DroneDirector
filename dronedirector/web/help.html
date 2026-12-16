@@ -220,6 +220,13 @@
       needs more bits for the same quality), kept within 20–200M. A 75 Mbit/s Air 3S clip stays 75M in HEVC and becomes about 128M in H.264.
       A fixed value like <code>100M</code> is used as is. The value used is in <code>segments.csv</code>.</li>
     <li><b>jobs</b> is how many pieces are encoded at once.</li>
+    <li><b>Prepare for DaVinci…</b> shows up next to Export when every piece is exported. It makes a new
+      DaVinci Resolve project named after the folder with all pieces on one timeline, applies your grade template
+      (a still exported from Resolve's Gallery, <code>.drx</code>) to each, and queues a render job per piece with the piece's name: H.264 or HEVC MP4 or ProRes 422 HQ, Rec.709
+      colour tags, into <code>graded</code> in the export folder. Nothing is rendered yet: check the grade, then
+      <b>Render All</b> on the Deliver page. Needs DaVinci Resolve Studio with Preferences › System › General ›
+      External scripting using = Local; Resolve is started if it is not running. Close any dialog in Resolve
+      (an update offer, for one) before you press Prepare.</li>
     <li><b>Open…</b> (top right) or a click on the folder path goes back to the start screen to open another
       folder.</li>
     <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies. Clips already

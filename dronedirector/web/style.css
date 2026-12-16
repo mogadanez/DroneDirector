@@ -220,6 +220,14 @@ button.hist { padding-left: 8px; padding-right: 8px; }
 .row .name small.sub { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row.flash { outline: 1px solid var(--accent); }
 #history { width: min(620px, 94vw); }
+#davinci { width: min(640px, 94vw); }
+table.dv { border-collapse: collapse; margin-top: 10px; width: 100%; }
+table.dv td { padding: 5px 8px 5px 0; vertical-align: top; }
+table.dv td:first-child { color: var(--muted); white-space: nowrap; width: 1%; }
+table.dv label { margin-left: 0; }
+#dvBitrateRow { margin-left: 10px; }
+#dvTemplate { word-break: break-all; margin-right: 6px; }
+.small-note { font-size: 11.5px; margin-top: 3px; }
 #historyList { max-height: 62vh; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
 #historyList .hi { display: flex; gap: 10px; padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
 #historyList .hi:last-child { border-bottom: 0; }

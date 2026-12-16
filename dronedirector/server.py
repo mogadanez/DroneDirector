@@ -10,7 +10,7 @@ from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import export, ffbin, jobs, recent, segment, telemetry, updates
+from . import export, ffbin, jobs, recent, resolve, segment, telemetry, updates
 from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -26,6 +26,7 @@ class App:
     def __init__(self, project=None, picker=None, gui=False):
         self.project = project
         self.picker = picker or recent.pick_folder_osascript
+        self.file_picker = recent.pick_file_osascript
         self.gui = gui
         self.job = None
         self.lock = threading.Lock()
@@ -49,7 +50,7 @@ class App:
     def payload(self, plan=None):
         pr = self.project
         return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
-                    history=pr.history.view() if pr else None, meta=self.meta(), job=self.job.state() if self.job else None,
+                    history=pr.history.view() if pr else None, resolve=resolve.state(), meta=self.meta(), job=self.job.state() if self.job else None,
                     telemetry=telemetry.state(), update=updates.state())
 
     def busy(self):
@@ -277,6 +278,14 @@ def make_handler(app):
                         app.need().apply(dict(export=data["export"]))
                     return self.send(200, app.start("export", jobs.export_all,
                                                     bool(data.get("force"))))
+                if p == "/api/resolve/settings":
+                    return self.send(200, dict(resolve.state(), settings=resolve.save_settings(data)))
+                if p == "/api/resolve/pick":  # native file dialog for the grade template
+                    s = resolve.settings()
+                    start = str(Path(s["template"]).parent) if s["template"] else str(Path.home())
+                    return self.send(200, dict(file=app.file_picker(start, "drx")))
+                if p == "/api/resolve":
+                    return self.send(200, app.start("resolve", resolve.prepare, data))
                 if p == "/api/scan":
                     return self.send(200, app.start("scan", jobs.scan, True,
                                                     bool(data.get("force"))))
