@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import analyze, segment
 from .history import History
-from .export import read_csv, row_matches, valid_bitrate
+from .export import read_csv, row_matches, starts_late, valid_bitrate
 
 VIDEO_EXT = {".mp4", ".mov"}
 PLAN_NAME = "dronedirector.json"
@@ -290,7 +290,8 @@ class Project:
                 cp["proxy"] = self.proxy_file(c).exists()
                 for s in cp["segments"]:
                     s["exported"] = row_matches(rows.get(f"{s.get('name')}.mp4"), s,
-                                                self.export["codec"], self.out)
+                                                self.export["codec"], self.out) \
+                        and not starts_late(self.out / f"{s['name']}.mp4")
                 clips.append(cp)
             on = [s for c in clips for s in c["segments"] if s["enabled"]]
             self.plan = dict(

@@ -124,11 +124,13 @@ def export_all(job, project, force=False):
     codec = ex["codec"]
 
     def same(name, seg):
-        return export.row_matches(rows.get(f"{name}.mp4"), seg, codec, out)
+        return export.row_matches(rows.get(f"{name}.mp4"), seg, codec, out) \
+            and not export.starts_late(out / f"{name}.mp4")
 
     if not force:
-        skipped = [t for t in tasks if same(t[2], t[1])]
-        tasks = [t for t in tasks if not same(t[2], t[1])]
+        done = [same(t[2], t[1]) for t in tasks]
+        skipped = [t for t, d in zip(tasks, done) if d]
+        tasks = [t for t, d in zip(tasks, done) if not d]
         if skipped:
             job.say(f"  already done, skipping: {len(skipped)}")
     left = sum(t[1]["dur"] for t in tasks)

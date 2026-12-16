@@ -47,6 +47,32 @@ def source_bitrate(src):
     return None
 
 
+_late = {}
+
+
+def starts_late(path):
+    """True when the video of a file starts after 0: pieces exported before 0.1.8 could start one
+    frame late (an empty first frame, black in DaVinci Resolve). Cached by file size and time."""
+    try:
+        st = Path(path).stat()
+    except OSError:
+        return False
+    key = (str(path), st.st_mtime_ns, st.st_size)
+    if key not in _late:
+        _late[key] = _starts_late(path)
+    return _late[key]
+
+
+def _starts_late(path):
+    out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=start_time", "-of", "default=nw=1:nk=1", str(path)],
+                         capture_output=True, text=True).stdout
+    try:
+        return float(out.split()[0]) > 0.001
+    except (ValueError, IndexError):
+        return False
+
+
 def source_video(src):
     """Codec, bit depth and colour tags of the source's first video stream."""
     out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-of", "default=nw=1",
@@ -192,7 +218,7 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="source"
     fmt, enc_args = encode_args(tcodec, bits, encoder, crf, bitrate, src_v)
     cmd = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox",
            "-ss", f"{seg['start']:.3f}", "-i", str(src),
-           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", f"format={fmt}",
+           "-t", f"{seg['end'] - seg['start']:.3f}", "-map", "0:v:0", "-vf", f"setpts=PTS-STARTPTS,format={fmt}",
            *enc_args, *source_color_tags(src_v), "-an",
            # container and stream tags, camera make / model; the DJI data tracks (djmd / dbgi)
            # are not carried: ffmpeg cannot write them to mp4
