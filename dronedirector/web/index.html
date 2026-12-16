@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=14">
+<link rel="stylesheet" href="/style.css?v=15">
 </head>
 <body>
 <section id="start" hidden>
@@ -51,6 +51,7 @@
     <a id="updateLink" class="update" target="_blank" rel="noopener" hidden></a>
     <button id="btnOpen" title="Open another folder">Open…</button>
     <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="/kofi.svg" alt="Support me on Ko-fi"></a>
+    <label id="subLabel" title="Also read clips from subfolders (not hidden ones, not the export folder). New clips are analyzed in the background."><input type="checkbox" id="optSub"> subfolders</label>
     <button id="btnScan" title="Analyze clips added to the folder since the last scan and make missing player proxies. Clips already analyzed are not touched: use Re-analyze all for that.">Rescan folder</button>
     <button id="btnReanalyze" title="Analyze every clip again from scratch (camera motion; player proxies are kept). Params and edits stay.">Re-analyze all</button>
     <button id="btnSettings" title="Settings: new versions, data sharing, feedback">⚙</button>
@@ -61,6 +62,8 @@
   <div class="bar">
     <button id="btnDefaults" title="Reset all cutting params to their defaults">Default params</button>
     <button id="btnResetEdits" title="Remove every manual edit in this folder: allowed markers, manual pieces, excluded pieces">Reset edits</button>
+    <button id="btnUndo" class="hist" disabled>↶</button><button id="btnRedo" class="hist" disabled>↷</button>
+    <button id="btnHistory" title="Change log: every change of params and edits; click one to go back to it">History</button>
     <span id="changed" class="muted"></span>
     <span class="group">
     <label>codec <select id="codec" title="Colour is never changed: HLG stays HLG, ready for your own grade. Same as source: the source's codec and bit depth (HEVC 10-bit for DJI HLG)."><option value="source">Same as source</option><option value="h264">H.264 8-bit</option><option value="hevc">HEVC 10-bit</option><option disabled>Graded Rec.709: coming soon</option></select></label>
@@ -86,7 +89,7 @@
     <div id="transport"><span id="nowclip" class="muted">pick a clip</span><span class="spacer"></span><span id="nowtime"></span></div>
     <div id="info"><p class="muted">Click a marker, a piece or a clip name to see everything about it here.
       Piece edges on the timeline can be dragged with the mouse.</p>
-      <p class="muted keys">Space: play/pause · ← →: ±1 s (Shift: ±5 s) · I / O: start / end of the selected piece at the player frame · [ ]: previous / next marker</p></div>
+      <p class="muted keys">Space: play/pause · ← →: ±1 s (Shift: ±5 s) · I / O: start / end of the selected piece at the player frame · [ ]: previous / next marker · ⌘Z / ⇧⌘Z: undo / redo</p></div>
   </aside>
 </main>
 <div id="helpShade" hidden></div>
@@ -117,11 +120,17 @@
       one. Nothing about you or your footage is sent.</small></span></label>
   <div class="dlg-actions"><button id="btnFeedback3" hidden>Send feedback…</button></div>
 </dialog>
+<dialog id="history">
+  <div class="dlg-head"><h3>History</h3><button id="historyClose">×</button></div>
+  <p class="muted">Changes of cutting params and edits in this folder, newest first. Click one to go back to how the cuts were
+    right after it; later changes stay in the list until you make a new one. ⌘Z / ⇧⌘Z: undo / redo.</p>
+  <div id="historyList"></div>
+</dialog>
 <dialog id="sample">
   <div class="dlg-head"><h3>What is sent</h3><button id="sampleClose">×</button></div>
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=15"></script>
+<script src="/app.js?v=16"></script>
 </body>
 </html>

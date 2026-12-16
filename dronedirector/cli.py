@@ -22,6 +22,9 @@ def add_common(sp, params=False):
     sp.add_argument("folder", nargs="?", default=".", help="folder with clips (default .)")
     sp.add_argument("--plan", help="plan file (default <folder>/dronedirector.json)")
     sp.add_argument("--reset", action="store_true", help="ignore the plan's params and edits")
+    sp.add_argument("--subfolders", action=argparse.BooleanOptionalAction, default=None,
+                    help="also read clips from subfolders (default: from the plan; on when the folder "
+                         "itself has no clips)")
     if params:
         g = sp.add_argument_group("cutting params (default: from the plan)")
         g.add_argument("--preset", choices=list(segment.PRESETS),
@@ -49,6 +52,8 @@ def add_export(sp):
 def open_project(a):
     pr = Project(a.folder, a.plan, reset=a.reset)
     upd = {}
+    if getattr(a, "subfolders", None) is not None:
+        upd["subfolders"] = a.subfolders
     params = {k: getattr(a, k, None) for k in segment.DEFAULTS}
     preset = segment.PRESETS.get(getattr(a, "preset", None) or "", {})
     if preset or any(v is not None for v in params.values()):

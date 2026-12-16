@@ -6,7 +6,7 @@ import sys
 import time
 from pathlib import Path
 
-from .project import VIDEO_EXT
+from .project import PLAN_NAME, find_clips
 
 MAX = 12
 
@@ -40,9 +40,15 @@ def _write(items):
 
 
 def count_clips(folder):
+    """Clips of a folder: with its subfolders when its plan says so or it has none of its own."""
+    f = Path(folder)
     try:
-        return sum(1 for f in Path(folder).iterdir()
-                   if f.suffix.lower() in VIDEO_EXT and not f.name.startswith("."))
+        sub = json.loads((f / PLAN_NAME).read_text()).get("subfolders", False)
+    except (OSError, ValueError, AttributeError):
+        sub = False
+    try:
+        n = len(find_clips(f, sub, (f / ".dronedirector", f / "cuts")))
+        return n or (0 if sub else len(find_clips(f, True, (f / ".dronedirector", f / "cuts"))))
     except OSError:
         return None
 

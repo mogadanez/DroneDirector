@@ -7,6 +7,10 @@
 <folder>/.dronedirector/luts/       display LUT of the player proxies and previews
 <folder>/cuts/                      export: <clip>_NN.mp4, segments.csv, _preview/
 
+subfolders (plan, default off): clips are also read from subfolders (not hidden ones, not the
+export folder, not folders with a segments.csv). A clip is keyed by its path from the folder
+without the extension ("day1/DJI_0001_D"); a top-level clip by its name, as before.
+
 User edits per clip (clips[].edits):
   allow    [{type, start, end}]  whitelisted markers: that detector does not cut here
   pinned   [{start, end, from?}] manual pieces (moved bounds / added), used as they are;
@@ -16,13 +20,16 @@ User edits per clip (clips[].edits):
   excluded [{start, end}]        auto pieces not to export
   preset   strict|balanced|lenient|null   this clip's detector thresholds (null: the folder's)
 """
+import copy
 import json
+import os
 import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
 
 from . import analyze, segment
+from .history import History
 from .export import read_csv, row_matches, valid_bitrate
 
 VIDEO_EXT = {".mp4", ".mov"}
@@ -52,6 +59,25 @@ def piece_base(stem):
     return stem.removesuffix("_D")
 
 
+def is_clip(f):
+    return f.suffix.lower() in VIDEO_EXT and not f.name.startswith(".")
+
+
+def find_clips(folder, subfolders=False, skip=()):
+    """Clips of a folder (and of its subfolders): sorted by their path from the folder."""
+    folder = Path(folder)
+    if not subfolders:
+        return sorted(f for f in folder.iterdir() if f.is_file() and is_clip(f))
+    skip = {Path(x).resolve() for x in skip}
+    found = []
+    for root, dirs, files in os.walk(folder):
+        r = Path(root)
+        dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_"))
+                         and (r / d).resolve() not in skip and not (r / d / "segments.csv").exists())
+        found += [r / f for f in files if is_clip(Path(f))]
+    return sorted(found, key=lambda f: f.relative_to(folder).as_posix())
+
+
 class Project:
     def __init__(self, folder, plan_path=None, reset=False):
         self.folder = Path(folder).expanduser().resolve()
@@ -64,9 +90,16 @@ class Project:
         self._sig = {}
         self.plan = None
         self.folder_id = None
+        self.subfolders = False
         if self.plan_path.exists() and not reset:
             self._load(json.loads(self.plan_path.read_text()))
         self.folder_id = self.folder_id or str(uuid.uuid4())
+        if not self.subfolders and not self.clips():     # clips only in subfolders: read them
+            self.subfolders = bool(find_clips(self.folder, True, (self.ws, self.out)))
+        hist = self.ws / "history.json" if self.plan_path == self.folder / PLAN_NAME \
+            else self.plan_path.with_name(f"{self.plan_path.stem}.history.json")
+        self.history = History(hist)
+        self.history.start(self.state())
 
     # --- paths -----------------------------------------------------------------
     @property
@@ -74,25 +107,39 @@ class Project:
         o = Path(self.export["out"]).expanduser()
         return o if o.is_absolute() else self.folder / o
 
+    def key(self, clip):
+        """A clip's id in the plan: its path from the folder without the extension."""
+        return Path(clip).relative_to(self.folder).with_suffix("").as_posix()
+
     def cache_file(self, clip):
-        return self.ws / "cache" / f"{Path(clip).stem}.v{analyze.VERSION}.npz"
+        return self.ws / "cache" / f"{self.key(clip)}.v{analyze.VERSION}.npz"
 
     def proxy_file(self, clip):
-        return self.ws / "proxy" / f"{Path(clip).stem}.mp4"
+        """Player proxy of a clip (a path, or its key)."""
+        key = clip if isinstance(clip, str) else self.key(clip)
+        return self.ws / "proxy" / f"{key}.mp4"
 
     def clips(self):
-        return sorted(f for f in self.folder.iterdir()
-                      if f.suffix.lower() in VIDEO_EXT and not f.name.startswith("."))
+        return find_clips(self.folder, self.subfolders, (self.ws, self.out))
 
     def clip_by_stem(self, stem):
         for c in self.clips():
-            if c.stem == stem:
+            if self.key(c) == stem:
                 return c
         raise KeyError(stem)
+
+    def bases(self, clips=None):
+        """{key: base of its piece names}. Pieces of all clips go to one folder: a name that is
+        in more than one subfolder gets the subfolder path in front."""
+        keys = [self.key(c) for c in (clips if clips is not None else self.clips())]
+        names = [k.rsplit("/", 1)[-1] for k in keys]
+        return {k: piece_base(n if names.count(n) == 1 else k.replace("/", "_"))
+                for k, n in zip(keys, names)}
 
     # --- load / save -----------------------------------------------------------
     def _load(self, data):
         self.folder_id = data.get("folder_id")
+        self.subfolders = bool(data.get("subfolders", False))
         saved = data.get("params", {})
         self.params.update({k: float(v) for k, v in saved.items() if k in segment.DEFAULTS})
         if "drift_on" not in saved:     # plans before the switches: drift was on when a value > 0
@@ -108,9 +155,30 @@ class Project:
             if any(e.values()):
                 self.edits[c["stem"]] = e
 
-    def apply(self, data):
-        """Edits from the page: {params?, export?, edits?: {stem: edits}}."""
+    # --- change log (undo / redo) -------------------------------------------------
+    def state(self):
+        """What undo restores: the cutting params and the edits."""
+        return dict(params=dict(self.params),
+                    edits={k: copy.deepcopy(v) for k, v in sorted(self.edits.items()) if any(v.values())})
+
+    def go(self, pos):
+        """Back (or forward) to entry pos of the change log; the entry undone / redone, or None."""
         with self.lock:
+            st, what = self.history.go(pos)
+            if st is None:
+                return None
+            self.params = dict(segment.DEFAULTS)
+            self.params.update(st["params"])
+            self.edits = st["edits"]
+            self.compute()
+            return dict(label=what["label"], stem=what["stem"])
+
+    def apply(self, data):
+        """Edits from the page: {params?, export?, edits?: {stem: edits}, subfolders?}."""
+        with self.lock:
+            before = self.state()
+            if "subfolders" in data:
+                self.subfolders = bool(data["subfolders"])
             if "params" in data:
                 self.params = dict(segment.DEFAULTS)
                 self.params.update({k: float(v) for k, v in data["params"].items()
@@ -129,6 +197,7 @@ class Project:
                 if ee["preset"] not in segment.PRESETS:
                     ee["preset"] = None
                 self.edits[stem] = ee
+            self.history.record(before, self.state())
             return self.compute()
 
     # --- computation -----------------------------------------------------------
@@ -137,19 +206,21 @@ class Project:
         if not f.exists():
             return None
         key = (str(f), f.stat().st_mtime)
-        if self._sig.get(clip.stem, (None,))[0] != key:
+        if self._sig.get(str(f), (None,))[0] != key:
             v, inl, fps, dur = segment.load(f)
-            self._sig[clip.stem] = (key, segment.signals(v, inl, fps), fps, dur)
-        return self._sig[clip.stem][1:]
+            self._sig[str(f)] = (key, segment.signals(v, inl, fps), fps, dur)
+        return self._sig[str(f)][1:]
 
-    def clip_plan(self, clip, edits, params=None):
+    def clip_plan(self, clip, edits, params=None, pbase=None):
         p = params or self.params
         if edits.get("preset") in segment.PRESETS:      # per-clip preset over the folder's thresholds
             p = {**p, **segment.PRESETS[edits["preset"]]}
+        key = self.key(clip)
+        pbase = pbase or self.bases()[key]
         sig = self.signals(clip)
         if sig is None:
-            return dict(stem=clip.stem, file=clip.name, analyzed=False, edits=edits,
-                        markers=[], segments=[])
+            return dict(stem=key, file=clip.relative_to(self.folder).as_posix(), base=pbase,
+                        analyzed=False, edits=edits, markers=[], segments=[])
         sg, fps, dur = sig
         froms, base = [], None
         for pin in edits["pinned"]:
@@ -198,9 +269,10 @@ class Project:
         for s in segs:
             if s["enabled"]:
                 n += 1
-                s["name"] = f"{piece_base(clip.stem)}_{n:02d}"
-            s["id"] = f"{clip.stem}@{s['start']:.2f}"
-        return dict(stem=clip.stem, file=clip.name, analyzed=True, fps=round(fps, 3),
+                s["name"] = f"{pbase}_{n:02d}"
+            s["id"] = f"{key}@{s['start']:.2f}"
+        return dict(stem=key, file=clip.relative_to(self.folder).as_posix(), base=pbase,
+                    analyzed=True, fps=round(fps, 3),
                     duration=round(dur, 2), edits=edits, markers=markers, segments=segs,
                     curve=[round(float(x), 4) for x in sg["speed"][::max(1, int(fps / 5))]])
 
@@ -210,9 +282,11 @@ class Project:
     def compute(self, save=True):
         with self.lock:
             rows = self.exported_rows()
-            clips = []
-            for c in self.clips():
-                cp = self.clip_plan(c, self.edits.get(c.stem) or empty_edits())
+            clips, files = [], self.clips()
+            bases = self.bases(files)
+            for c in files:
+                key = self.key(c)
+                cp = self.clip_plan(c, self.edits.get(key) or empty_edits(), pbase=bases[key])
                 cp["proxy"] = self.proxy_file(c).exists()
                 for s in cp["segments"]:
                     s["exported"] = row_matches(rows.get(f"{s.get('name')}.mp4"), s,
@@ -222,7 +296,8 @@ class Project:
             self.plan = dict(
                 version=VERSION, tool="DroneDirector", folder_id=self.folder_id,
                 computed=datetime.now().isoformat(timespec="seconds"),
-                folder=str(self.folder), params=self.params, export=self.export,
+                folder=str(self.folder), subfolders=self.subfolders,
+                params=self.params, export=self.export,
                 summary=dict(clips=len(clips), pieces=len(on),
                              seconds=round(sum(s["dur"] for s in on), 1),
                              exported=sum(s["exported"] for s in on),

@@ -224,11 +224,20 @@
       folder.</li>
     <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies. Clips already
       analyzed are not touched, so it is quick.</li>
+    <li><b>subfolders</b> (next to it) also reads clips from the folder's subfolders, for footage sorted by day or
+      by place. Hidden folders and export folders (ones with a <code>segments.csv</code>) are skipped. A clip in a
+      subfolder shows the subfolder under its number; its pieces go to the same export folder as the others (when
+      two subfolders have a clip of the same name, the subfolder is put in front of the piece name). A folder
+      with clips only in subfolders turns it on by itself.</li>
     <li><b>Re-analyze all</b> measures the camera motion of every clip again from scratch (about 0.1 s of work per
       second of video). Needed only after an update that changes the analysis (the app then does it by itself
       when the folder opens) or if markers look wrong. Params, edits and player proxies stay.</li>
     <li><b>Reset edits</b> (under the params) removes every manual edit in the folder: allowed markers, manual
       pieces, excluded pieces and clip presets. The number on it is how many there are.</li>
+    <li><b>↶ ↷</b> undo and redo the last change of params or edits (<kbd>⌘Z</kbd> / <kbd>⇧⌘Z</kbd>); hover them to
+      see what they would undo. <b>History</b> lists every change in this folder with its time, newest first: click
+      one to go back to the cuts right after it. The list is kept in the folder and survives closing the app.
+      Export settings and the subfolders option are not in it.</li>
   </ul>
 </section>
 
@@ -248,6 +257,7 @@
     <tr><td><kbd>←</kbd> <kbd>→</kbd></td><td>back / forward 1 s (with <kbd>Shift</kbd>: 5 s)</td></tr>
     <tr><td><kbd>I</kbd> <kbd>O</kbd></td><td>set the selected piece's start / end to the player position</td></tr>
     <tr><td><kbd>[</kbd> <kbd>]</kbd></td><td>previous / next marker</td></tr>
+    <tr><td><kbd>⌘Z</kbd> <kbd>⇧⌘Z</kbd></td><td>undo / redo a change of params or edits</td></tr>
     <tr><td><kbd>?</kbd></td><td>open this help; <kbd>Esc</kbd> closes it</td></tr>
   </table>
 </section>

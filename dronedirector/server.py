@@ -6,6 +6,7 @@ import socketserver
 import threading
 import time
 import webbrowser
+from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -48,7 +49,7 @@ class App:
     def payload(self, plan=None):
         pr = self.project
         return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
-                    meta=self.meta(), job=self.job.state() if self.job else None,
+                    history=pr.history.view() if pr else None, meta=self.meta(), job=self.job.state() if self.job else None,
                     telemetry=telemetry.state(), update=updates.state())
 
     def busy(self):
@@ -103,7 +104,11 @@ class App:
             e = pr.edits.get(stem, {})
             return {k: len(v) for k, v in e.items() if isinstance(v, list)}, e.get("preset")
         old_e = {stem: counts(stem) for stem in (data.get("edits") or {})}
+        old_sub = pr.subfolders
         plan = pr.apply(data)
+        if pr.subfolders != old_sub:
+            telemetry.event("subfolders", on=int(pr.subfolders))
+            self.autoscan()
         changed = sorted(k for k in pr.params if pr.params[k] != old_p.get(k))
         if changed:
             telemetry.event("params_changed", names=",".join(changed)[:100], count=len(changed),
@@ -119,6 +124,16 @@ class App:
             if now_preset != preset:
                 telemetry.event("clip_preset", preset=now_preset or "folder")
         return plan
+
+    def history(self, action, pos=None):
+        """undo / redo / goto: the payload and what was undone or redone (None: nothing to do)."""
+        pr = self.need()
+        cur = pr.history.pos
+        target = {"undo": cur - 1, "redo": cur + 1}.get(action, pos)
+        what = pr.go(int(target)) if target is not None else None
+        if what:
+            telemetry.event("history", action=action, steps=abs(int(target) - cur))
+        return dict(self.payload(), did=dict(action=action, **what) if what else None)
 
 
 def job_done(kind, pr, elapsed, err):
@@ -211,8 +226,8 @@ def make_handler(app):
                             ok=1, seconds=212, clips=21, pieces=26, exported=26, video_min=8.6,
                             codec="h264", encoder="auto")),
                         data=telemetry.cuts_payload(pr, sample=True) if pr else None))
-                m = re.fullmatch(r"/video/([\w.-]+)\.mp4", p)
-                if m:
+                m = re.fullmatch(r"/video/(.+)\.mp4", unquote(p))
+                if m and "" not in m.group(1).split("/") and ".." not in m.group(1).split("/"):
                     f = app.need().proxy_file(m.group(1))
                     if f.exists():
                         return self.file(f)
@@ -252,6 +267,9 @@ def make_handler(app):
                     telemetry.report_js(data.get("message", ""), data.get("stack", ""),
                                         data.get("url", ""))
                     return self.send(200, {})
+                if p in ("/api/undo", "/api/redo", "/api/history"):
+                    return self.send(200, app.history(p.rsplit("/", 1)[1] if p != "/api/history" else "goto",
+                                                      data.get("pos")))
                 if p == "/api/whatif":
                     return self.send(200, app.need().whatif(data["stem"], data["marker"]))
                 if p == "/api/export":

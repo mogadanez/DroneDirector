@@ -330,7 +330,7 @@ def cuts_payload(project, trigger="export", sample=False):
     """What a cutting-data upload contains (sample=True: signals shortened, for showing)."""
     plan = project.plan or project.compute(save=False)
     clips = []
-    files = {c.stem: c for c in project.clips()}
+    files = {project.key(c): c for c in project.clips()}
     for idx, c in enumerate(plan["clips"]):
         if not c.get("analyzed") or c["stem"] not in files:
             continue

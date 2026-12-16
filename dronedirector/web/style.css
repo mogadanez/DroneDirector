@@ -214,6 +214,19 @@ a.update { color: #fff; background: #2e7d4f; border-radius: 5px; padding: 3px 9p
 a.update:hover { background: #379a60; }
 .start-box a.update { display: inline-block; margin: 6px 0 0; }
 #settings .opt { margin-top: 8px; }
+button.hist { padding-left: 8px; padding-right: 8px; }
+#subLabel { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); cursor: pointer; }
+#subLabel input { margin: 0; accent-color: #4a90e2; }
+.row .name small.sub { color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.flash { outline: 1px solid var(--accent); }
+#history { width: min(620px, 94vw); }
+#historyList { max-height: 62vh; overflow: auto; margin-top: 8px; border: 1px solid var(--line); border-radius: 6px; }
+#historyList .hi { display: flex; gap: 10px; padding: 6px 10px; cursor: pointer; border-bottom: 1px solid var(--line); }
+#historyList .hi:last-child { border-bottom: 0; }
+#historyList .hi:hover { background: var(--panel2); }
+#historyList .hi time { color: var(--muted); flex: none; font-variant-numeric: tabular-nums; }
+#historyList .hi.cur { background: var(--panel2); box-shadow: inset 3px 0 var(--accent); font-weight: 600; }
+#historyList .hi.undone { opacity: .45; }
 #params fieldset.off { opacity: .45; }
 #params legend label.sw { display: inline-flex; flex-direction: row; align-items: center; gap: 4px; cursor: pointer; font: inherit; color: inherit; }
 #params legend label.sw input { margin: 0; accent-color: #4a90e2; }

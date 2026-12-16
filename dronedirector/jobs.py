@@ -1,4 +1,5 @@
 """Long-running jobs: analysis + proxies, export. Shared by the CLI and the page."""
+import glob
 import sys
 import threading
 import time
@@ -59,7 +60,7 @@ def scan(job, project, proxies=True, force=False):
     """Motion analysis of new clips and player proxies, then recompute the plan."""
     clips = project.clips()
     for c in clips:                   # caches of an older analysis version
-        for f in project.cache_file(c).parent.glob(f"{c.stem}.*npz"):
+        for f in project.cache_file(c).parent.glob(f"{glob.escape(c.stem)}.*npz"):
             if f != project.cache_file(c):
                 f.unlink()
     todo = [c for c in clips if force or not project.cache_file(c).exists()]
@@ -70,12 +71,12 @@ def scan(job, project, proxies=True, force=False):
 
     def one_analysis(c):
         sec = analyze.analyze(c, project.cache_file(c), force=force)
-        return f"  analyzed {c.name}: {sec:.0f} s"
+        return f"  analyzed {project.key(c)}: {sec:.0f} s"
 
     def one_proxy(c):
         t0 = time.time()
         export.make_proxy(c, project.proxy_file(c), project.ws / "luts")
-        return f"  proxy {c.name}: {time.time() - t0:.0f} s"
+        return f"  proxy {project.key(c)}: {time.time() - t0:.0f} s"
 
     with ThreadPoolExecutor(4) as ex:
         futs = [ex.submit(one_analysis, c) for c in todo] + [ex.submit(one_proxy, c) for c in ptodo]
@@ -111,8 +112,7 @@ def export_all(job, project, force=False):
     wanted = {name for _, _, name in tasks}
     stale = []
     for c in plan["clips"]:
-        base = c["stem"].removesuffix("_D")
-        stale += [f for f in out.glob(f"{base}_[0-9][0-9].mp4") if f.stem not in wanted]
+        stale += [f for f in out.glob(f"{glob.escape(c['base'])}_[0-9][0-9].mp4") if f.stem not in wanted]
     for f in stale:
         f.unlink()
         (out / "_preview" / f"{f.stem}.jpg").unlink(missing_ok=True)

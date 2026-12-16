@@ -43,6 +43,7 @@ async function api(path, body) {
 }
 function setPayload(p) {
   S.plan = p.plan; S.meta = p.meta;
+  if (p.history) S.hist = p.history;
   if (p.telemetry) S.tele = p.telemetry;
   if (p.update) { S.update = p.update; renderUpdate(); }
   if ("job" in p) setJob(p.job);
@@ -52,6 +53,42 @@ async function save(update) {
   try { setPayload(await api("/api/plan", update)); } catch (e) { toast(e.message); if (S.plan) render(); }
 }
 const saveEdits = (clip, edits) => save({ edits: { [clip.stem]: edits } });
+
+// --- change log: undo / redo -------------------------------------------------
+async function histGo(path, body) {
+  const before = S.hist;
+  try {
+    const r = await api(path, body);
+    setPayload(r);
+    if (!r.did) return toast(path === "/api/redo" ? "Nothing to redo" : "Nothing to undo");
+    const label = r.did.action === "goto" ? before.items[body.pos].label : r.did.label;
+    toast(`${{ undo: "Undone", redo: "Redone", goto: "Back to" }[r.did.action]}: ${label}`);
+    revealClip(r.did.action === "goto" ? before.items[body.pos].stem : r.did.stem);
+  } catch (e) { toast(e.message); }
+}
+const undo = () => histGo("/api/undo", {}), redo = () => histGo("/api/redo", {});
+function revealClip(stem) {
+  const row = stem && document.querySelector(`.row[data-stem="${CSS.escape(stem)}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "nearest" });
+  row.classList.add("flash"); setTimeout(() => row.classList.remove("flash"), 1200);
+}
+function renderHistory() {
+  const H = S.hist; if (!H) return;
+  const cur = H.items[H.pos], next = H.items[H.pos + 1];
+  $("#btnUndo").disabled = H.pos <= 0;
+  $("#btnUndo").title = H.pos > 0 ? `Undo: ${cur.label} (⌘Z)` : "Nothing to undo";
+  $("#btnRedo").disabled = !next;
+  $("#btnRedo").title = next ? `Redo: ${next.label} (⇧⌘Z)` : "Nothing to redo";
+  $("#btnHistory").textContent = H.pos > 0 ? `History (${H.pos})` : "History";
+  if (!$("#history").open) return;
+  const fmtTime = (t) => new Date(t * 1000).toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  $("#historyList").replaceChildren(...H.items.map((x, i) => h("div", {
+    class: `hi ${i === H.pos ? "cur" : ""} ${i > H.pos ? "undone" : ""}`,
+    title: i === H.pos ? "The cuts are here now" : i > H.pos ? "Undone: click to redo up to here" : "Click to go back to right after this change",
+    onclick: () => i !== H.pos && histGo("/api/history", { pos: i }) }, h("time", {}, fmtTime(x.t)), h("span", {}, x.label))).reverse());
+}
+function openHistory() { $("#history").showModal(); renderHistory(); }
 
 // --- params ----------------------------------------------------------------
 function buildParams() {
@@ -117,6 +154,7 @@ function renderHeader() {
   $("#btnResetEdits").textContent = edits ? `Reset edits (${edits})` : "Reset edits";
   $("#changed").textContent = tilde(changed ? `params changed: ${changed} · plan: ${S.meta.plan_path}` : `plan: ${S.meta.plan_path}`);
   for (const id of ["codec", "bitrate", "encoder", "jobs"]) if (document.activeElement !== $(`#${id}`)) $(`#${id}`).value = p.export[id];
+  $("#optSub").checked = !!p.subfolders;
   const todo = p.clips.flatMap((c) => c.segments).filter((x) => x.enabled && !x.exported);
   const todoSec = todo.reduce((a, x) => a + x.dur, 0);
   $("#btnExport").textContent = todo.length ? `Export ${todo.length} piece${todo.length === 1 ? "" : "s"} (${fmtDur(todoSec)})` : "All exported";
@@ -223,9 +261,10 @@ function renderRow(clip) {
   const nm = short(clip.stem);
   const on = clip.segments.filter((s) => s.enabled);
   const row = h("div", { class: `row ${on.length ? "" : "empty"} ${S.stem === clip.stem ? "active" : ""}`, "data-stem": clip.stem });
+  const sub = clip.stem.includes("/") ? clip.stem.slice(0, clip.stem.lastIndexOf("/")) : "";
   row.append(h("button", { class: "play", title: "Play the clip from the start", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, true); } }, "▶"));
   row.append(h("div", { class: "name", onclick: () => { select({ kind: "clip", stem: clip.stem }); loadClip(clip.stem, 0, false); } },
-    h("b", {}, nm.num), h("small", {}, `${nm.time} · ${clip.analyzed ? fmtT(clip.duration) + " s" : "not analyzed"}`),
+    h("b", {}, nm.num), sub ? h("small", { class: "sub", title: sub }, `${sub}/`) : "", h("small", {}, `${nm.time} · ${clip.analyzed ? fmtT(clip.duration) + " s" : "not analyzed"}`),
     h("small", {}, `${on.length} pc · ${on.reduce((a, s) => a + s.dur, 0).toFixed(0)} s`),
     clip.edits.preset ? h("span", { class: `cpreset p-${clip.edits.preset}`, title: "This clip has its own preset (click the name to change)" },
       S.meta.preset_info[clip.edits.preset][0]) : ""));
@@ -542,7 +581,7 @@ async function loadClip(stem, t, play, range) {
     placeSide(undefined, true);
     $("#nowclip").textContent = `${short(stem).num} · ${clip.file}`;
     if (!clip.proxy) { video.removeAttribute("src"); video.load(); return; }
-    video.src = `/video/${stem}.mp4`;
+    video.src = `/video/${stem.split("/").map(encodeURIComponent).join("/")}.mp4`;
     await new Promise((res) => video.addEventListener("loadedmetadata", res, { once: true }));
   }
   if (!clip.proxy) return;
@@ -627,7 +666,7 @@ async function resetEdits() {
   if (await confirmDlg("Reset all edits?",
     `Removes ${n.allow} allowed marker${n.allow === 1 ? "" : "s"}, ${n.pinned} manual piece${n.pinned === 1 ? "" : "s"} and `
     + `${n.excluded} excluded piece${n.excluded === 1 ? "" : "s"} and ${n.preset} clip preset${n.preset === 1 ? "" : "s"} in all clips: `
-    + "the cuts go back to what the detectors decide with the folder's params. Params stay. This cannot be undone.", "Reset edits"))
+    + "the cuts go back to what the detectors decide with the folder's params. Params stay. ⌘Z brings them back.", "Reset edits"))
     save({ edits: Object.fromEntries(S.plan.clips.map((c) => [c.stem, { allow: [], pinned: [], excluded: [], preset: null }])) });
 }
 async function startJob(path, body) {
@@ -640,6 +679,11 @@ document.addEventListener("keydown", (ev) => {
   if (ev.key === "Escape" && helpOpen()) { closeHelp(); return; }
   if (["INPUT", "SELECT", "TEXTAREA"].includes(document.activeElement.tagName)) return;
   if (!S.plan || !$("#start").hidden) return;
+  if ((ev.metaKey || ev.ctrlKey) && !ev.altKey && (ev.code === "KeyZ" || ev.code === "KeyY")) {
+    ev.preventDefault();
+    if (!ev.repeat) (ev.shiftKey || ev.code === "KeyY" ? redo : undo)();
+    return;
+  }
   if (ev.key === "?") { ev.preventDefault(); helpOpen() ? closeHelp() : openHelp(); return; }
   if (helpOpen()) return;
   if (ev.code === "Space") { ev.preventDefault(); if (video.paused) video.play().catch(() => {}); else video.pause(); }
@@ -664,7 +708,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=15")).text();
+    box.innerHTML = await (await fetch("/help.html?v=16")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -683,7 +727,7 @@ async function openHelp() {
 function closeHelp() { $("#help").hidden = true; $("#helpShade").hidden = true; }
 const helpOpen = () => !$("#help").hidden;
 
-function render() { resolveSel(); renderHeader(); renderRows(); renderInfo(); if (helpLoaded) fillHelpParams(); }
+function render() { resolveSel(); renderHeader(); renderHistory(); renderRows(); renderInfo(); if (helpLoaded) fillHelpParams(); }
 
 // --- start screen: pick a footage folder -------------------------------------
 function showStart(on) {
@@ -814,7 +858,7 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update;
+  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update; S.hist = p.history;
   bindStart(); bindShare(); renderShare(); renderUpdate(); pollUpdate();
   if (!S.plan) { showStart(true); return; }
   buildParams(); renderLegend(); render(); setJob(p.job);
@@ -823,6 +867,9 @@ async function init() {
   $("#btnScan").onclick = () => startJob("/api/scan", {});
   $("#btnReanalyze").onclick = reanalyzeAll;
   $("#btnResetEdits").onclick = resetEdits;
+  $("#btnUndo").onclick = undo; $("#btnRedo").onclick = redo;
+  $("#btnHistory").onclick = openHistory; $("#historyClose").onclick = () => $("#history").close();
+  $("#optSub").onchange = (ev) => save({ subfolders: ev.target.checked });
   NARROW.addEventListener("change", () => S.plan && renderRows());
   let rsTm = null, rsW = innerWidth;
   addEventListener("resize", () => {                 // tick density follows the width
