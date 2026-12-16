@@ -96,10 +96,10 @@ function dvForm() {
 }
 function dvRender() {
   const t = S.dvTemplate;
-  $("#dvTemplate").textContent = t ? tilde(t) : "not chosen";
+  $("#dvTemplate").textContent = t ? tilde(t) : "none";
   $("#dvTemplate").classList.toggle("muted", !t);
+  $("#dvClear").hidden = !t;
   $("#dvBitrateRow").hidden = $("#dvPreset").value === "prores";
-  $("#dvGo").disabled = !t;
 }
 function openDavinci() {
   const st = S.resolve.settings;
@@ -126,6 +126,7 @@ async function dvGo() {
 function bindDavinci() {
   $("#btnDavinci").onclick = openDavinci;
   $("#dvPick").onclick = dvPick;
+  $("#dvClear").onclick = () => { S.dvTemplate = ""; dvRender(); };
   $("#dvGo").onclick = dvGo;
   $("#dvCancel").onclick = $("#dvClose").onclick = () => $("#davinci").close();
   $("#dvPreset").onchange = dvRender;

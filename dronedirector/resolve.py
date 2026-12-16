@@ -2,7 +2,8 @@
 render jobs queued.
 
   - a new project (named after the folder), one timeline with every exported piece in plan order
-  - each piece gets the grade of a .drx template (a still exported from Resolve's Gallery)
+  - optionally, each piece gets the grade of a .drx template (a still exported from Resolve's
+    Gallery); without one the pieces come as they are, for grading in Resolve
   - one render job per piece, named as the piece, into <export folder>/graded; the jobs are only
     queued: render from the Deliver page after checking the grade
 
@@ -29,7 +30,7 @@ PRESETS = {
     "prores": ("ProRes 422 HQ MOV", "mov", "ProRes422HQ", None),
 }
 DEFAULTS = dict(template="", preset="h264", bitrate="source",
-                color_tag="Rec.709", out="graded")
+                color_tag="Same as Project", out="graded")
 
 
 # --- settings --------------------------------------------------------------------
@@ -140,10 +141,9 @@ def pieces(project):
 def prepare(job, project, opts):
     """The job: project + timeline + grade + queued render jobs."""
     s = save_settings(opts)
-    template = Path(s["template"]).expanduser()
-    if not template.is_file():
-        raise RuntimeError("choose a grade template (.drx): in Resolve, right-click a still in the "
-                           "Gallery > Export…")
+    template = Path(s["template"]).expanduser() if s["template"] else None
+    if template and not template.is_file():
+        raise RuntimeError(f"the grade template is gone: {template}. Choose it again, or clear it")
     todo = pieces(project)
     if not todo:
         raise RuntimeError("no exported pieces: export first")
@@ -186,14 +186,22 @@ def prepare(job, project, opts):
     if len(added) != len(order):
         raise RuntimeError("Resolve did not put every piece on the timeline")
 
-    ok = 0
-    for ti in added:
-        ok += bool(ti.GetNodeGraph().ApplyGradeFromDRX(str(template), 0))
-        job.done += 1
-    job.say(f"grade {template.name}: applied to {ok} of {len(added)} pieces")
-    if ok < len(added):
-        raise RuntimeError("Resolve did not apply the template to every piece: is it a grade still "
-                           "(.drx) exported from Resolve?")
+    if template:
+        ok = 0
+        for ti in added:
+            for attempt in range(3):            # Resolve now and then refuses one; again works
+                if ti.GetNodeGraph().ApplyGradeFromDRX(str(template), 0):
+                    ok += 1
+                    break
+                time.sleep(0.5)
+            job.done += 1
+        job.say(f"grade {template.name}: applied to {ok} of {len(added)} pieces")
+        if ok < len(added):
+            raise RuntimeError("Resolve did not apply the template to every piece: is it a grade still "
+                               "(.drx) exported from Resolve?")
+    else:
+        job.done += len(added)
+        job.say("no grade template: the pieces are as exported, grade them in Resolve")
 
     out_dir.mkdir(parents=True, exist_ok=True)
     rp.SetCurrentRenderMode(1)
@@ -215,5 +223,5 @@ def prepare(job, project, opts):
         job.done += 1
     pm.SaveProject()
     resolve.OpenPage("deliver")
-    job.say(f"Resolve project {name!r}: {queued} render jobs queued ({label}, {s['color_tag']}) "
+    job.say(f"Resolve project {name!r}: {queued} render jobs queued ({label}, colour tags: {s['color_tag']}) "
             f"to {out_dir}. Check the grade, then Render All on the Deliver page.")

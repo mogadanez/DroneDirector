@@ -222,8 +222,9 @@
     <li><b>jobs</b> is how many pieces are encoded at once.</li>
     <li><b>Prepare for DaVinci…</b> shows up next to Export when every piece is exported. It makes a new
       DaVinci Resolve project named after the folder with all pieces on one timeline, applies your grade template
-      (a still exported from Resolve's Gallery, <code>.drx</code>) to each, and queues a render job per piece with the piece's name: H.264 or HEVC MP4 or ProRes 422 HQ, Rec.709
-      colour tags, into <code>graded</code> in the export folder. Nothing is rendered yet: check the grade, then
+      (optional: a still exported from Resolve's Gallery, <code>.drx</code>; without one the pieces come as exported,
+      to grade in Resolve) to each, and queues a render job per piece with the piece's name: H.264 or HEVC MP4 or ProRes 422 HQ, with the
+      project's colour tags or Rec.709, into <code>graded</code> in the export folder. Nothing is rendered yet: check the grade, then
       <b>Render All</b> on the Deliver page. Needs DaVinci Resolve Studio with Preferences › System › General ›
       External scripting using = Local; Resolve is started if it is not running. Close any dialog in Resolve
       (an update offer, for one) before you press Prepare.</li>

@@ -134,9 +134,10 @@
     <b>Render All</b> on the Deliver page. Needs Resolve Studio with Preferences › System › General ›
     External scripting using = Local.</p>
   <table class="dv">
-    <tr><td>Grade template</td><td><span id="dvTemplate" class="muted">not chosen</span>
-      <button id="dvPick" class="small">Choose…</button>
-      <div class="muted small-note">A still exported from Resolve's Gallery (right-click › Export…, .drx)</div></td></tr>
+    <tr><td>Grade template</td><td><span id="dvTemplate" class="muted">none</span>
+      <button id="dvPick" class="small">Choose…</button> <button id="dvClear" class="small" title="No template: the pieces come as exported">×</button>
+      <div class="muted small-note">Optional: a still exported from Resolve's Gallery (right-click › Export…, .drx), applied to every
+        piece. Without one the pieces come as exported, to grade in Resolve.</div></td></tr>
     <tr><td>Render as</td><td><select id="dvPreset"></select>
       <label id="dvBitrateRow">bitrate <input id="dvBitrate" size="9" list="bitrates" spellcheck="false"
         title="source: from the exported piece (x1.7 from HEVC to H.264, 20-200M). Or a fixed number like 100M."></label></td></tr>
@@ -151,6 +152,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=19"></script>
+<script src="/app.js?v=20"></script>
 </body>
 </html>
