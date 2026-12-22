@@ -1,4 +1,5 @@
 """Long-running jobs: analysis + proxies, export. Shared by the CLI and the page."""
+import functools
 import glob
 import sys
 import threading
@@ -6,7 +7,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import analyze, export, ffbin, telemetry
+from . import analyze, disk, export, ffbin, telemetry
 
 
 def fmt(sec):
@@ -45,8 +46,9 @@ class Job:
             except Exception as e:  # noqa: BLE001
                 self.error = str(e)
                 self.say(f"ERROR: {e}")
-                traceback.print_exc(file=sys.stderr)
-                telemetry.capture(e)
+                if not isinstance(e, disk.DiskGone):       # not a bug: nothing to report
+                    traceback.print_exc(file=sys.stderr)
+                    telemetry.capture(e)
             finally:
                 self.running, self.finished = False, time.time()
         if background:
@@ -56,6 +58,80 @@ class Job:
         return self
 
 
+class Guard:
+    """Runs the steps of a job over a disk that may drop out: a step that failed because of it waits
+    for the disk and is done again; when the disk stays away the steps that are left give up."""
+
+    def __init__(self, job, project, *folders):
+        self.job, self.folders = job, [project.folder, *folders]
+        self.gone = threading.Event()
+        self._lock, self._said = threading.Lock(), 0.0
+
+    def back(self):
+        """Wait for the disk; False when it stays away."""
+        if self.gone.is_set():
+            return False
+        lost = disk.missing(self.folders)
+        with self._lock:                        # said once, not by every piece that waits
+            say = lost and time.time() - self._said > disk.WAIT
+            if say:
+                self._said = time.time()
+        if say:
+            self.job.say(f"  the disk is not reachable: {lost}. Waiting for it…")
+        if disk.wait_for(self.folders):
+            return True
+        self.gone.set()
+        return False
+
+    def run(self, fn, *args):
+        for last in (False, False, True):
+            if self.gone.is_set():
+                raise disk.DiskGone
+            try:
+                return fn(*args)
+            except Exception as e:  # noqa: BLE001
+                if disk.missing(self.folders):
+                    if not self.back():
+                        raise disk.DiskGone from e
+                elif last or not disk.is_io_error(e):
+                    raise
+                if last:
+                    raise
+
+    def lost(self, what):
+        """The error that ends the job: what = how far it got and how to go on."""
+        return disk.DiskGone(f"the disk is not reachable ({disk.missing(self.folders) or self.folders[0]}). {what}")
+
+
+def needs_disk(fn):
+    """A job that stumbles over a missing disk outside its guarded steps ends with a clear message."""
+    @functools.wraps(fn)
+    def run(job, project, *args, **kw):
+        try:
+            return fn(job, project, *args, **kw)
+        except OSError as e:
+            if disk.missing([project.folder]):
+                project.stale = True
+                raise disk.DiskGone(f"the disk is not reachable ({project.folder}). Reconnect it and "
+                                    "try again") from e
+            raise
+    return run
+
+
+def recompute(project, guard):
+    """Bring the plan up to date after a job; False when the disk is away (the page does it later)."""
+    for _ in range(3):
+        try:
+            project.compute()
+            return True
+        except OSError:
+            if not guard.back():
+                break
+    project.stale = True
+    return False
+
+
+@needs_disk
 def scan(job, project, proxies=True, force=False):
     """Motion analysis of new clips and player proxies, then recompute the plan."""
     clips = project.clips()
@@ -63,7 +139,7 @@ def scan(job, project, proxies=True, force=False):
         for f in project.cache_file(c).parent.glob(f"{glob.escape(c.stem)}.*npz"):
             if f != project.cache_file(c):
                 f.unlink()
-    todo = [c for c in clips if force or not project.cache_file(c).exists()]
+    todo = [c for c in clips if force or not analyze.usable(project.cache_file(c))]
     ptodo = [c for c in clips if proxies and not project.proxy_file(c).exists()]
     job.total, job.unit = len(todo) + len(ptodo), "clips"
     job.say(f"motion analysis: {len(clips)} clips, {len(todo)} {'to re-analyze' if force else 'new'}; "
@@ -78,19 +154,41 @@ def scan(job, project, proxies=True, force=False):
         export.make_proxy(c, project.proxy_file(c), project.ws / "luts")
         return f"  proxy {project.key(c)}: {time.time() - t0:.0f} s"
 
+    guard, bad = Guard(job, project), []
     with ThreadPoolExecutor(4) as ex:
-        futs = [ex.submit(one_analysis, c) for c in todo] + [ex.submit(one_proxy, c) for c in ptodo]
+        futs = {ex.submit(guard.run, one_analysis, c): (c, "analysis") for c in todo}
+        futs.update({ex.submit(guard.run, one_proxy, c): (c, "player proxy") for c in ptodo})
         for f in as_completed(futs):
-            job.done += 1
+            c, what = futs[f]
+            key = project.key(c)
             try:
                 job.say(f.result())
+            except disk.DiskGone:
+                continue
             except Exception as e:  # noqa: BLE001
-                job.say(f"  ERROR: {e}")
-    plan = project.compute()
-    s = plan["summary"]
+                bad.append(f"{key}: {what} ({e})")
+                job.say(f"  ERROR {key}, {what}: {e}")
+                if what == "player proxy":
+                    project.proxy_errors[key] = str(e)
+            else:
+                if what == "player proxy":
+                    project.proxy_errors.pop(key, None)
+            job.done += 1
+    if guard.gone.is_set() or not recompute(project, guard):
+        project.stale = True
+        raise guard.lost(f"{job.done:.0f} of {job.total} steps are done; reconnect it and press "
+                         "Rescan folder to go on")
+    if bad:
+        job.error = some(bad)
+    s = project.plan["summary"]
     job.say(f"cutting: {s['pieces']} pieces, {s['seconds']:.0f} s of video, {s['markers']} markers")
 
 
+def some(items, n=3):
+    return "; ".join(items[:n]) + (f"; and {len(items) - n} more" if len(items) > n else "")
+
+
+@needs_disk
 def export_all(job, project, force=False):
     """Export every enabled piece of the plan (ones already done with the same bounds are skipped)."""
     plan = project.compute()
@@ -106,7 +204,7 @@ def export_all(job, project, force=False):
     for f in out.glob("*.tmp.mp4"):            # left by a stopped export
         f.unlink()
     csv_path = out / "segments.csv"
-    rows = export.read_csv(csv_path)
+    rows = project.exported_rows()
 
     # pieces of these clips that are no longer in the plan (thresholds/edits changed): delete
     wanted = {name for _, _, name in tasks}
@@ -147,29 +245,47 @@ def export_all(job, project, force=False):
     job.total, job.unit = round(left, 1), "s of video"
     job.say(f"exporting to {out}: {len(tasks)} pieces, {left:.0f} s of video, {what} "
             f"(≈ {fmt(left * speed)})  [{ffbin.FFMPEG}]")
-    lock = threading.Lock()
-    t0, errors = time.time(), 0
+    guard = Guard(job, project, out)
+    t0, bad, ready = time.time(), [], 0
+
+    def save_rows():
+        """segments.csv after each piece; rows that could not be written are kept for later."""
+        try:
+            export.write_csv(csv_path, rows)
+            project.new_rows = {}
+        except OSError as e:
+            job.say(f"  segments.csv is not written yet: {e}")
     with ThreadPoolExecutor(int(ex["jobs"])) as pool:
-        futs = {pool.submit(export.export_one, src, seg, name, out, project.ws / "luts",
+        futs = {pool.submit(guard.run, export.export_one, src, seg, name, out, project.ws / "luts",
                             encs[tcodec[src]], ex["crf"], ex["bitrate"], codec): (name, seg)
                 for src, seg, name in tasks}
         for f in as_completed(futs):
             name, seg = futs[f]
             try:
-                row = f.result()
+                row, note = f.result()
+            except disk.DiskGone:
+                continue
             except Exception as e:  # noqa: BLE001
-                errors += 1
+                bad.append(f"{name}: {e}")
                 job.say(f"  ERROR {name}: {e}")
                 continue
-            with lock:
-                rows[row["file"]] = row
-                export.write_csv(csv_path, rows)
+            ready += 1
+            rows[row["file"]] = project.new_rows[row["file"]] = row
+            save_rows()
+            if note:
+                job.say(f"  note {name}: {note}")
             job.done += seg["dur"]
             el = time.time() - t0
             eta = el / job.done * (left - job.done) if job.done else 0
             job.say(f"  done {name} ({seg['dur']:.0f} s, {seg['motion']}, {row['bitrate']})  "
                     f"[{job.done:.0f}/{left:.0f} s, elapsed {fmt(el)}, left ≈ {fmt(eta)}]")
-    project.compute()
-    job.say(f"Done: {len(tasks) - errors} pieces in {out}" + (f", errors: {errors}" if errors else ""))
-    if errors:
-        job.error = f"errors: {errors}"
+    if guard.gone.is_set():
+        project.stale = True
+        raise guard.lost(f"{ready} of {len(tasks)} pieces are exported; reconnect it and press Export to go on")
+    up_to_date = recompute(project, guard)
+    if up_to_date and project.new_rows:
+        save_rows()
+    if bad:
+        job.error = f"{len(bad)} of {len(tasks)} pieces: {some(bad)}"
+    job.say(f"Done: {ready} pieces in {out}"
+            + ("" if up_to_date else ". The disk is not reachable now: the page catches up when it is back"))

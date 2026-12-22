@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=16">
+<link rel="stylesheet" href="/style.css?v=17">
 </head>
 <body>
 <section id="start" hidden>
@@ -75,6 +75,7 @@
     <button id="btnDavinci" class="primary" hidden title="Put the exported pieces in a new DaVinci Resolve project, graded with your template, with a render job per piece queued">Prepare for DaVinci…</button>
     </span>
   </div>
+  <div id="diskline" hidden><span id="disktext"></span><button id="btnRetry">Retry</button></div>
   <div id="jobline" hidden><progress id="jobbar"></progress><span id="jobtext"></span></div>
 </header>
 <main>
@@ -152,6 +153,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=20"></script>
+<script src="/app.js?v=21"></script>
 </body>
 </html>

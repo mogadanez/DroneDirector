@@ -10,7 +10,7 @@ from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import export, ffbin, jobs, recent, resolve, segment, telemetry, updates
+from . import analyze, disk, export, ffbin, jobs, recent, resolve, segment, telemetry, updates
 from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -49,8 +49,11 @@ class App:
 
     def payload(self, plan=None):
         pr = self.project
-        return dict(plan=(plan or pr.plan or pr.compute()) if pr else None, recent=recent.load(),
-                    history=pr.history.view() if pr else None, resolve=resolve.state(), meta=self.meta(), job=self.job.state() if self.job else None,
+        return dict(plan=(plan or pr.current()) if pr else None, recent=recent.load(),
+                    disk=pr.disk_state() if pr else None,
+                    proxy_errors=pr.proxy_errors if pr else {},
+                    history=pr.history.view() if pr else None, resolve=resolve.state(), meta=self.meta(),
+                    job=self.job.state() if self.job else None,
                     telemetry=telemetry.state(), update=updates.state())
 
     def busy(self):
@@ -59,8 +62,8 @@ class App:
     def open(self, folder):
         """Switch to another footage folder; refuses while a job runs."""
         f = Path(folder).expanduser()
-        if not f.is_dir():
-            raise RuntimeError(f"not a folder: {f}")
+        if not disk.reachable(f, 5):
+            raise RuntimeError(f"no such folder, or its disk is not reachable: {f}")
         if recent.count_clips(f) == 0:
             raise RuntimeError(f"no .mp4 / .mov clips in {f}")
         with self.lock:
@@ -78,8 +81,12 @@ class App:
     def autoscan(self):
         """Analyze new clips and make missing proxies in the background."""
         pr = self.project
-        if pr and any(not pr.cache_file(c).exists() or not pr.proxy_file(c).exists() for c in pr.clips()):
-            self.start("scan", jobs.scan, True, False)
+        try:
+            if pr and any(not analyze.usable(pr.cache_file(c)) or not pr.proxy_file(c).exists()
+                          for c in pr.clips()):
+                self.start("scan", jobs.scan, True, False)
+        except OSError as e:
+            print(f"no scan, the disk is not reachable: {e}", flush=True)
 
     def start(self, kind, fn, *args):
         def body(job, pr, *a):
@@ -207,6 +214,15 @@ def make_handler(app):
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
+        def failed(self, e):
+            """500, or 503 without a report when the footage disk is away."""
+            pr = app.project
+            if isinstance(e, OSError) and pr and disk.missing([pr.folder]):
+                return self.send(503, dict(error=f"the disk is not reachable: {pr.folder}", disk=True))
+            if not isinstance(e, NoFolder):
+                telemetry.capture(e)
+            self.send(500, dict(error=str(e)))
+
         def do_GET(self):
             p = self.path.split("?")[0]
             try:
@@ -237,8 +253,10 @@ def make_handler(app):
                 if m and app.project and (app.project.out / "_preview" / m.group(1)).exists():
                     return self.file(app.project.out / "_preview" / m.group(1))
                 self.send(404, dict(error="not found"))
+            except (BrokenPipeError, ConnectionResetError):
+                pass
             except Exception as e:  # noqa: BLE001
-                self.send(500, dict(error=str(e)))
+                self.failed(e)
 
         def do_POST(self):
             p = self.path.split("?")[0]
@@ -293,8 +311,7 @@ def make_handler(app):
             except RuntimeError as e:
                 self.send(409, dict(error=str(e)))
             except Exception as e:  # noqa: BLE001
-                telemetry.capture(e)
-                self.send(500, dict(error=str(e)))
+                self.failed(e)
 
     return H
 

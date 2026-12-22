@@ -232,6 +232,11 @@
       folder.</li>
     <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies. Clips already
       analyzed are not touched, so it is quick.</li>
+    <li><b>Footage on a network disk (NAS) or a USB drive:</b> when the disk drops out, an export or analysis waits
+      a minute for it and goes on. If it stays away the job stops and says how far it got: reconnect the disk and
+      press <b>Export</b> (or <b>Rescan folder</b>), only what is missing is done. The page keeps showing the last
+      known state meanwhile; <b>Retry</b> asks for the disk again. A copy of the footage on a local or USB disk is
+      faster and safer than a share over Wi-Fi.</li>
     <li><b>subfolders</b> (next to it) also reads clips from the folder's subfolders, for footage sorted by day or
       by place. Hidden folders and export folders (ones with a <code>segments.csv</code>) are skipped. A clip in a
       subfolder shows the subfolder under its number; its pieces go to the same export folder as the others (when

@@ -7,17 +7,20 @@ Grading to Rec.709 is not done here (coming later): every grade is a matter of t
 Player proxies and piece previews are converted to Rec.709 for display only (grade.py).
 """
 import csv
+import io
 import re
 import subprocess
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from . import ffbin, grade
+from . import disk, ffbin, grade
 from .ffbin import FFMPEG, FFPROBE
 
 CSV_FIELDS = ["file", "source", "start", "end", "dur", "motion", "codec", "format", "color", "bitrate"]
 CODECS = {"source": "Same as source", "h264": "H.264 8-bit", "hevc": "HEVC 10-bit"}
 SW_ENCODER = {"h264": "libx264", "hevc": "libx265"}
+PROXY_CUBE = "_proxy.cube"
 COLOR_KEYS = ("color_primaries", "color_transfer", "color_space", "color_range")
 TRANSFER_NAMES = {"arib-std-b67": "HLG", "smpte2084": "PQ", "bt709": "Rec.709"}
 
@@ -29,6 +32,28 @@ SAME_CODEC_FACTOR = 1.0
 TO_H264_FACTOR = 1.7
 BITRATE_MIN, BITRATE_MAX = 20, 200            # Mbit/s (H.264 High level 5.2 allows 240)
 BITRATE_RE = re.compile(r"^\d+(\.\d+)?[kKmM]?$")
+
+
+def run_ff(cmd, cwd=None):
+    """Run ffmpeg; RuntimeError with its own words when it fails. A source that stops answering is a
+    failure too: ffmpeg then ends early with exit code 0 and leaves a short file."""
+    r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
+    lines = [ln.strip() for ln in r.stderr.splitlines() if ln.strip()]
+    broken = [ln for ln in lines if disk.IO_ERROR.search(ln)]
+    if r.returncode or broken:
+        why = broken[-1] if broken else " / ".join(lines[-2:])
+        raise RuntimeError(why[-300:] or f"ffmpeg stopped with exit code {r.returncode}")
+
+
+def video_length(path):
+    """Length of the video stream in s; 0 when there is none."""
+    out = subprocess.run([FFPROBE, "-v", "error", "-select_streams", "v:0", "-show_entries",
+                          "stream=duration", "-of", "default=nw=1:nk=1", str(path)],
+                         capture_output=True, text=True).stdout
+    try:
+        return float(out.split()[0])
+    except (ValueError, IndexError):
+        return 0.0
 
 
 def valid_bitrate(v):
@@ -148,11 +173,12 @@ def creation_time(src):
         return None
 
 
-def to709_filter(cube, size="", fmt="p010le"):
-    """HLG -> Rec.709 through a LUT: for display only (player proxies, previews)."""
+def to709_filter(size="", fmt="p010le"):
+    """HLG -> Rec.709 through the display LUT: for display only (player proxies, previews). ffmpeg
+    has to run in the LUT folder: a path inside a filter breaks on an apostrophe or a colon."""
     sc = f"scale={size}:" if size else "scale="
     return (f"{sc}in_color_matrix=bt2020:in_range=tv:out_range=pc,format=gbrp16le,"
-            f"lut3d=file='{cube}':interp=tetrahedral,"
+            f"lut3d=file={PROXY_CUBE}:interp=tetrahedral,"
             f"scale=out_color_matrix=bt709:in_range=pc:out_range=tv,format={fmt},"
             "setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv")
 
@@ -192,27 +218,30 @@ def encode_args(codec, bits, encoder, crf, bitrate, src_v):
 
 
 def write_preview(dst, name, out, luts, src_v, dur):
-    """Three frames of the finished piece side by side (HLG shown as Rec.709)."""
+    """Three frames of the finished piece (dur: its real length) side by side, HLG shown as Rec.709."""
     prev = out / "_preview" / f"{name}.jpg"
     prev.parent.mkdir(exist_ok=True)
     inputs = []
-    for t in (0.2, dur / 2, dur - 0.4):
+    for t in (min(0.2, dur / 4), dur / 2, max(dur * 0.75, dur - 0.4)):
         inputs += ["-ss", f"{t:.2f}", "-i", str(dst)]
+    cwd = None
     if src_v.get("color_transfer") == "arib-std-b67":
-        cube = proxy_cube(luts)
-        conv = [f"[{i}:v]" + to709_filter(cube, size="640:-2", fmt="yuv420p") + f"[{c}]"
+        cwd = proxy_cube(luts).parent
+        conv = [f"[{i}:v]" + to709_filter(size="640:-2", fmt="yuv420p") + f"[{c}]"
                 for i, c in enumerate("abc")]
     else:
         conv = [f"[{i}:v]scale=640:-2[{c}]" for i, c in enumerate("abc")]
-    subprocess.run([FFMPEG, "-v", "error", "-y", *inputs, "-filter_complex",
-                    ";".join(conv) + ";[a][b][c]hstack=3", "-frames:v", "1", "-q:v", "3", str(prev)],
-                   check=True)
+    run_ff([FFMPEG, "-v", "error", "-y", *inputs, "-filter_complex",
+            ";".join(conv) + ";[a][b][c]hstack=3", "-frames:v", "1", "-q:v", "3", str(prev)], cwd)
 
 
 def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="source", codec="source"):
-    """One piece, colour as in the source. Returns its segments.csv row."""
+    """One piece, colour as in the source. Returns its segments.csv row and a note (what is not
+    perfect about a piece that is fine otherwise) or None."""
     dst = out / f"{name}.mp4"
     src_v = source_video(src)
+    if not src_v.get("codec_name"):            # going on would write the wrong codec and colour tags
+        raise OSError(f"cannot read {Path(src).name}")
     tcodec, bits = target(codec, src_v)
     bitrate = resolve_bitrate(src, tcodec, bitrate, src_v.get("codec_name")) if encoder == "vt" else ""
     fmt, enc_args = encode_args(tcodec, bits, encoder, crf, bitrate, src_v)
@@ -229,20 +258,38 @@ def export_one(src, seg, name, out, luts, encoder="vt", crf=16, bitrate="source"
         cmd += ["-metadata", "creation_time="
                 + (ct + timedelta(seconds=seg["start"])).strftime("%Y-%m-%dT%H:%M:%S.000000Z")]
     tmp = dst.with_suffix(".tmp.mp4")          # a stopped export leaves no half-written piece
-    subprocess.run(cmd + [str(tmp)], check=True)
+    run_ff(cmd + [str(tmp)])
+    want, got = seg["end"] - seg["start"], video_length(tmp)
+    if got <= 0:
+        tmp.unlink(missing_ok=True)
+        raise RuntimeError(f"no video in {Path(src).name} from {seg['start']:.1f} s")
+    note = None
+    if got < want - 0.5:
+        note = f"{got:.1f} s instead of {want:.1f} s: {Path(src).name} has no more video there"
     tmp.replace(dst)
-    write_preview(dst, name, out, luts, src_v, seg["end"] - seg["start"])
-    return dict(file=dst.name, source=Path(src).name, start=seg["start"], end=seg["end"],
+    try:                                       # the piece is done: a preview is only for the page
+        write_preview(dst, name, out, luts, src_v, got)
+    except (RuntimeError, OSError) as e:
+        note = f"{note}; " if note else ""
+        note += f"exported, but without a preview picture ({e})"
+    row = dict(file=dst.name, source=Path(src).name, start=seg["start"], end=seg["end"],
                 dur=seg["dur"], motion=seg["motion"], codec=codec,
                 format=f"{CODECS[tcodec].split()[0]} {bits}-bit", color=color_label(src_v),
                 bitrate=bitrate or f"crf {crf}")
+    return row, note
+
+
+_cube_lock = threading.Lock()
 
 
 def proxy_cube(luts):
-    cube = luts / "_proxy.cube"
-    if not cube.exists():
-        luts.mkdir(parents=True, exist_ok=True)
-        grade.write_cube(cube, grade.Grade(), size=33)
+    cube = luts / PROXY_CUBE
+    with _cube_lock:                           # several proxies / previews start at once
+        if not cube.exists():
+            luts.mkdir(parents=True, exist_ok=True)
+            tmp = cube.with_suffix(".tmp")
+            grade.write_cube(tmp, grade.Grade(), size=33)
+            tmp.replace(cube)
     return cube
 
 
@@ -251,18 +298,23 @@ def make_proxy(src, dst, luts):
     HLG goes through the display LUT, anything else is only scaled."""
     dst.parent.mkdir(parents=True, exist_ok=True)
     tmp = dst.with_suffix(".tmp.mp4")
-    if source_video(src).get("color_transfer") == "arib-std-b67":
-        vf = to709_filter(proxy_cube(luts), size="960:540", fmt="yuv420p")
+    src_v, cwd = source_video(src), None
+    if not src_v.get("codec_name"):
+        raise OSError(f"cannot read {Path(src).name}")
+    if src_v.get("color_transfer") == "arib-std-b67":
+        cwd = proxy_cube(luts).parent
+        vf = to709_filter(size="960:540", fmt="yuv420p")
     else:
         vf = "scale=960:540,format=yuv420p"
     base = [FFMPEG, "-v", "error", "-y", "-hwaccel", "videotoolbox", "-i", str(src),
             "-map", "0:v:0", "-vf", vf]
     tail = ["-g", "15", *COLOR_TAGS, "-an", "-map_metadata", "-1", "-movflags", "+faststart", str(tmp)]
-    r = subprocess.run(base + ["-c:v", "h264_videotoolbox", "-b:v", "2M"] + tail, capture_output=True)
-    if r.returncode:
-        if not ffbin.has_encoder("libx264"):
-            raise RuntimeError(r.stderr.decode(errors="replace").strip()[-300:] or "proxy encode failed")
-        subprocess.run(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24"] + tail, check=True)
+    try:
+        run_ff(base + ["-c:v", "h264_videotoolbox", "-b:v", "2M"] + tail, cwd)
+    except RuntimeError as e:
+        if disk.is_io_error(e) or not ffbin.has_encoder("libx264"):
+            raise
+        run_ff(base + ["-c:v", "libx264", "-preset", "veryfast", "-crf", "24"] + tail, cwd)
     tmp.replace(dst)
 
 
@@ -289,7 +341,8 @@ def read_csv(path):
 
 
 def write_csv(path, rows):
-    with open(path, "w", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(sorted(rows.values(), key=lambda r: r["file"]))
+    f = io.StringIO(newline="")
+    w = csv.DictWriter(f, fieldnames=CSV_FIELDS, extrasaction="ignore")
+    w.writeheader()
+    w.writerows(sorted(rows.values(), key=lambda r: r["file"]))
+    disk.replace_text(path, f.getvalue())

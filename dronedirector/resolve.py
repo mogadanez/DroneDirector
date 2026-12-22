@@ -163,7 +163,11 @@ def prepare(job, project, opts):
         if dbs:
             pm.SetCurrentDatabase(dbs[0])
     name = _unique(pm, project.folder.name)
-    rp = pm.CreateProject(name)
+    rp, end = pm.CreateProject(name), time.time() + 30
+    while not rp and time.time() < end:     # just started, it can refuse for a while
+        job.say("waiting for DaVinci Resolve… (close any dialog it shows)")
+        time.sleep(3)
+        rp = pm.CreateProject(name)
     if not rp:
         raise RuntimeError(f"Resolve could not create the project {name!r}: close any dialog in Resolve "
                            "and try again")

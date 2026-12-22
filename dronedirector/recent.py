@@ -4,8 +4,10 @@ import os
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from . import disk
 from .project import PLAN_NAME, find_clips
 
 MAX = 12
@@ -55,14 +57,19 @@ def count_clips(folder):
 
 def load():
     """[{folder, name, opened, clips, exists, plan}] newest first."""
-    out = []
-    for it in _read():
-        p = Path(it["folder"])
+    def look(p):
         ok = p.is_dir()
-        out.append(dict(folder=str(p), name=p.name, opened=it.get("opened", 0), exists=ok,
-                        clips=count_clips(p) if ok else None,
-                        plan=ok and (p / "dronedirector.json").exists()))
-    return out
+        return dict(exists=ok, clips=count_clips(p) if ok else None,
+                    plan=ok and (p / PLAN_NAME).exists())
+    items = [(it, Path(it["folder"])) for it in _read()]
+    # all at once and with one time limit: a network disk that is away must not hold up the page
+    end = time.time() + disk.PROBE
+    with ThreadPoolExecutor(MAX) as ex:
+        seen = list(ex.map(lambda x: disk.ask(("recent", str(x[1])), lambda: look(x[1]),
+                                              end - time.time()), items))
+    return [dict(folder=str(p), name=p.name, opened=it.get("opened", 0),
+                 **(v if ok else dict(exists=False, clips=None, plan=False)))
+            for (it, p), (ok, v) in zip(items, seen)]
 
 
 def add(folder):

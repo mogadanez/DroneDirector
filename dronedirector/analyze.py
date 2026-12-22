@@ -6,14 +6,18 @@
   logs    - log of scale (push-in > 0), per frame
   inl     - number of points the fit used (how reliable the estimate is)
   fps, duration
+  complete - 1: the clip was read to its end
 """
 import subprocess
+import tempfile
 import time
+import zipfile
 from pathlib import Path
 
 import cv2
 import numpy as np
 
+from . import disk
 from .ffbin import FFMPEG, FFPROBE
 
 W, H = 960, 540
@@ -28,31 +32,46 @@ HUBER_PX = 1.0
 
 
 def probe(path):
-    out = subprocess.run(
+    r = subprocess.run(
         [FFPROBE, "-v", "error", "-select_streams", "v:0",
          "-show_entries", "stream=r_frame_rate:format=duration",
          "-of", "default=nw=1", str(path)],
-        capture_output=True, text=True, check=True).stdout
-    vals = dict(l.split("=", 1) for l in out.strip().splitlines())
-    num, den = vals["r_frame_rate"].split("/")
-    return float(num) / float(den), float(vals["duration"])
+        capture_output=True, text=True)
+    vals = dict(l.split("=", 1) for l in r.stdout.strip().splitlines())
+    try:
+        num, den = vals["r_frame_rate"].split("/")
+        return float(num) / float(den), float(vals["duration"])
+    except (KeyError, ValueError, ZeroDivisionError):
+        why = (r.stderr.strip().splitlines() or ["no video in it"])[-1].removeprefix(f"{path}: ")
+        raise RuntimeError(f"cannot read it: {why[-200:]}") from None
 
 
 def frames(path):
+    """Grey frames of a clip. Raises when the source stopped answering or cannot be decoded at all:
+    a cut-off reading must not pass for a short clip."""
     cmd = [FFMPEG, "-v", "error", "-hwaccel", "videotoolbox", "-i", str(path),
            "-map", "0:v:0", "-vf", f"scale={W}:{H}", "-pix_fmt", "gray",
            "-f", "rawvideo", "-"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-    n = W * H
+    err = tempfile.TemporaryFile()
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=err)
+    n, count = W * H, 0
     try:
         while True:
             buf = p.stdout.read(n)
             if len(buf) < n:
                 break
+            count += 1
             yield np.frombuffer(buf, np.uint8).reshape(H, W)
+        p.wait()
+        err.seek(0)
+        lines = [ln.strip() for ln in err.read().decode(errors="replace").splitlines() if ln.strip()]
+        broken = [ln for ln in lines if disk.IO_ERROR.search(ln)]
+        if broken or count < 2:
+            raise RuntimeError((broken or lines or ["no video frames"])[-1][-300:])
     finally:
         p.stdout.close()
         p.wait()
+        err.close()
 
 
 def motion(prev, cur):
@@ -95,10 +114,32 @@ def similarity(p0, p1, iters=8):
     return sol
 
 
+_usable = {}
+
+
+def usable(cache_file):
+    """Whether a clip has its analysis. Caches made before 0.1.10 have no "complete" mark and may be
+    cut off (the disk dropped out while reading): one much shorter than its clip is made again."""
+    try:
+        st = Path(cache_file).stat()
+    except FileNotFoundError:
+        return False
+    key = (str(cache_file), st.st_mtime_ns, st.st_size)
+    if key not in _usable:
+        try:
+            with np.load(cache_file) as z:
+                n = len(z["dx"])
+                whole = "complete" in z or n / float(z["fps"]) > 0.9 * float(z["duration"])
+                _usable[key] = n > 0 and whole
+        except (ValueError, KeyError, EOFError, zipfile.BadZipFile):
+            _usable[key] = False
+    return _usable[key]
+
+
 def analyze(clip, cache_file, force=False):
-    """Compute clip motion into cache_file (unless it exists). Returns seconds spent."""
+    """Compute clip motion into cache_file (unless it is there). Returns seconds spent."""
     cache_file = Path(cache_file)
-    if cache_file.exists() and not force:
+    if not force and usable(cache_file):
         return 0.0
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     fps, dur = probe(clip)
@@ -111,6 +152,6 @@ def analyze(clip, cache_file, force=False):
     a = np.array(rows, dtype=float).reshape(-1, 5)
     tmp = cache_file.with_suffix(".tmp.npz")
     np.savez(tmp, dx=a[:, 0], dy=a[:, 1], rot=a[:, 2], logs=a[:, 3],
-             inl=a[:, 4], fps=fps, duration=dur)
+             inl=a[:, 4], fps=fps, duration=dur, complete=1)
     tmp.replace(cache_file)
     return time.time() - t0

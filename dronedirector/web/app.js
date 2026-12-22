@@ -38,11 +38,30 @@ async function api(path, body) {
   const opt = body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) };
   const r = await fetch(path, opt);
   const j = await r.json();
-  if (!r.ok) throw new Error(j && j.error || `HTTP ${r.status}`);
+  if (!r.ok) {
+    if (j && j.disk) setDisk({ message: `T${j.error.slice(1)}. Reconnect it and press Retry.` });
+    throw new Error(j && j.error || `HTTP ${r.status}`);
+  }
   return j;
 }
+// the footage disk is away (a network share dropped out), or the plan could not be saved
+let diskTm = null;
+function setDisk(d) {
+  S.disk = d || null;
+  $("#diskline").hidden = !d;
+  if (d) $("#disktext").textContent = tilde(d.message);
+  clearTimeout(diskTm);
+  if (d) diskTm = setTimeout(() => refresh(true), 10000);
+}
+async function refresh(quiet) {
+  try { setPayload(await api("/api/plan")); } catch (e) {
+    if (!quiet) toast(e.message);
+    if (S.disk) setDisk(S.disk);
+  }
+}
 function setPayload(p) {
-  S.plan = p.plan; S.meta = p.meta;
+  S.plan = p.plan; S.meta = p.meta; S.proxyErrors = p.proxy_errors || {};
+  setDisk(p.disk);
   if (p.resolve) S.resolve = p.resolve;
   if (p.history) S.hist = p.history;
   if (p.telemetry) S.tele = p.telemetry;
@@ -513,7 +532,7 @@ function infoSeg(box, clip, s) {
     h("tr", {}, h("td", {}, "Jerk (p95)"), h("td", {}, pctv(s.jerk))),
     h("tr", {}, h("td", {}, "File"), h("td", {}, s.enabled ? `${s.name}.mp4 ${s.exported ? "✓ exported" : "(not exported yet)"}` : "—")),
     h("tr", {}, h("td", {}, "Source"), h("td", {}, s.kind === "pinned" ? (s.joined ? "manual bounds + the auto piece next to them (one file)" : "manual bounds (kept on recompute)") : "auto"))));
-  if (s.exported) box.append(h("img", { class: "preview", src: `/preview/${s.name}.jpg?${Date.now()}` }));
+  if (s.exported) box.append(h("img", { class: "preview", src: `/preview/${s.name}.jpg?${Date.now()}`, onerror: (ev) => ev.target.remove() }));
   const loop = h("input", { type: "checkbox", id: "loop" });
   const act = h("div", { class: "actions" },
     h("button", { class: "primary", onclick: () => loadClip(clip.stem, s.start, true, { start: s.start, end: s.end, loop: loop.checked }) }, "▶ Play piece"),
@@ -614,10 +633,18 @@ function infoClip(box, clip) {
 }
 
 // --- player ----------------------------------------------------------------
+function noProxy(clip, broken) {
+  const why = (S.proxyErrors || {})[clip.stem];
+  $("#noproxy").hidden = !!clip.proxy && !broken;
+  $("#noproxy").textContent = S.disk && (broken || !clip.proxy) ? "The disk is not reachable: the player has nothing to show"
+    : broken ? "The player could not open this clip's proxy. Click the clip to try again."
+    : why ? tilde(`The player proxy could not be made: ${why}. Rescan folder tries again.`)
+    : "Player proxy is still being made…";
+}
 async function loadClip(stem, t, play, range) {
   const clip = byStem(stem);
   if (!clip) return;
-  $("#noproxy").hidden = !!clip.proxy;
+  noProxy(clip);
   if (S.stem !== stem) {
     S.stem = stem;
     document.querySelectorAll(".row").forEach((r) => r.classList.toggle("active", r.dataset.stem === stem));
@@ -626,7 +653,12 @@ async function loadClip(stem, t, play, range) {
     $("#nowclip").textContent = `${short(stem).num} · ${clip.file}`;
     if (!clip.proxy) { video.removeAttribute("src"); video.load(); return; }
     video.src = `/video/${stem.split("/").map(encodeURIComponent).join("/")}.mp4`;
-    await new Promise((res) => video.addEventListener("loadedmetadata", res, { once: true }));
+    const ok = await new Promise((res) => {
+      video.addEventListener("loadedmetadata", () => res(true), { once: true });
+      video.addEventListener("error", () => res(false), { once: true });
+    });
+    if (S.stem !== stem) return;                      // another clip was picked meanwhile
+    if (!ok) { S.stem = null; noProxy(clip, true); return; }
   }
   if (!clip.proxy) return;
   video.currentTime = t;
@@ -637,8 +669,8 @@ function updatePlayhead() {
   if (!S.stem || !S.plan) return;
   const clip = byStem(S.stem); if (!clip) return;
   const row = document.querySelector(`.row[data-stem="${S.stem}"] .playhead`);
-  if (row) { row.hidden = false; row.style.left = pc(Math.min(video.currentTime || 0, clip.duration), clip); }
-  $("#nowtime").textContent = `${fmtT(video.currentTime || 0)} / ${fmtT(clip.duration)} s`;
+  if (row) { row.hidden = false; row.style.left = clip.duration ? pc(Math.min(video.currentTime || 0, clip.duration), clip) : 0; }
+  $("#nowtime").textContent = `${fmtT(video.currentTime || 0)} / ${fmtT(clip.duration || 0)} s`;
 }
 function tick() {
   if (S.range && !video.paused && video.currentTime >= S.range.end) {
@@ -660,13 +692,15 @@ function setJob(job) {
   line.hidden = false;
   const bar = $("#jobbar");
   if (job.total > 0) { bar.max = job.total; bar.value = job.done; } else bar.removeAttribute("value");
+  const partly = job.error && job.kind !== "resolve" && job.done > 0;
   const what = { export: "Export", scan: "Analysis", resolve: "DaVinci" }[job.kind] || job.kind;
-  $("#jobtext").textContent = tilde(running ? `${what}: ${job.status}` : `${what} ${job.error ? "failed: " + job.error : "finished"} in ${fmtDur(job.elapsed)}. ${job.status}`);
+  $("#jobtext").textContent = tilde(running ? `${what}: ${job.status}` : job.error ? `${what} ${partly ? "not complete" : "failed"} (${fmtDur(job.elapsed)}): ${job.error}`
+    : `${what} finished in ${fmtDur(job.elapsed)}. ${job.status}`);
   $("#jobtext").title = tilde((job.log || []).join("\n"));
   bar.hidden = !running;
   clearTimeout(pollTm);
-  if (running) pollTm = setTimeout(async () => { try { setJob(await api("/api/job")); } catch (e) { toast(e.message); } }, 1000);
-  else if (wasRunning) api("/api/plan").then(setPayload);
+  if (running) pollTm = setTimeout(async () => { try { setJob(await api("/api/job")); } catch (e) { setJob(S.job); } }, 1000);   // one lost answer does not end the watching
+  else if (wasRunning) refresh();
 }
 // paths are shown with the home folder as ~ (no user name on screen or in screenshots)
 function tilde(text) {
@@ -784,7 +818,7 @@ function renderStart() {
   const list = S.recent || [];
   $("#recentTitle").hidden = !list.length;
   for (const r of list) {
-    const info = !r.exists ? "folder not found" : `${r.clips} clip${r.clips === 1 ? "" : "s"}${r.plan ? " · has a plan" : ""} · opened ${fmtDate(r.opened)}`;
+    const info = !r.exists ? "folder not found, or its disk is not reachable" : `${r.clips} clip${r.clips === 1 ? "" : "s"}${r.plan ? " · has a plan" : ""} · opened ${fmtDate(r.opened)}`;
     box.append(h("div", { class: `recent ${r.exists ? "" : "gone"}`, title: r.folder, onclick: () => r.exists && openFolder(r.folder) },
       h("div", { class: "rname" }, h("b", {}, r.name), h("small", {}, tilde(r.folder)), h("small", {}, info)),
       h("button", { class: "small", title: "Remove from the list", onclick: async (ev) => {
@@ -905,7 +939,9 @@ async function init() {
   S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
   bindStart(); bindShare(); renderShare(); renderUpdate(); pollUpdate();
   if (!S.plan) { showStart(true); return; }
+  S.proxyErrors = p.proxy_errors || {}; setDisk(p.disk);
   buildParams(); renderLegend(); render(); setJob(p.job);
+  $("#btnRetry").onclick = () => refresh();
   $("#btnDefaults").onclick = () => save({ params: { ...S.meta.defaults } });
   $("#btnExport").onclick = () => startJob("/api/export", {});
   $("#btnScan").onclick = () => startJob("/api/scan", {});

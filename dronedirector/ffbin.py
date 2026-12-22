@@ -14,7 +14,7 @@ from pathlib import Path
 
 def _dirs():
     if os.environ.get("DRONEDIRECTOR_FFMPEG_DIR"):
-        yield Path(os.environ["DRONEDIRECTOR_FFMPEG_DIR"])
+        yield Path(os.environ["DRONEDIRECTOR_FFMPEG_DIR"]).absolute()
     if getattr(sys, "frozen", False):                 # PyInstaller app: <bundle>/Contents/Frameworks/bin
         yield Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "bin"
     yield Path("/opt/homebrew/bin")

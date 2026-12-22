@@ -28,7 +28,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, segment
+from . import analyze, disk, segment
 from .history import History
 from .export import read_csv, row_matches, starts_late, valid_bitrate
 
@@ -70,7 +70,11 @@ def find_clips(folder, subfolders=False, skip=()):
         return sorted(f for f in folder.iterdir() if f.is_file() and is_clip(f))
     skip = {Path(x).resolve() for x in skip}
     found = []
-    for root, dirs, files in os.walk(folder):
+
+    def failed(e):                  # a folder without permission is skipped; a lost disk must not
+        if not isinstance(e, PermissionError):          # look like a folder without clips
+            raise e
+    for root, dirs, files in os.walk(folder, onerror=failed):
         r = Path(root)
         dirs[:] = sorted(d for d in dirs if not d.startswith((".", "_"))
                          and (r / d).resolve() not in skip and not (r / d / "segments.csv").exists())
@@ -89,6 +93,10 @@ class Project:
         self.edits = {}
         self._sig = {}
         self.plan = None
+        self.stale = False          # the plan is older than the edits: the disk was not reachable
+        self.unsaved = None         # why the plan could not be written, or None
+        self.new_rows = {}          # exported pieces not in segments.csv yet (it could not be written)
+        self.proxy_errors = {}      # {key: why its player proxy could not be made}
         self.folder_id = None
         self.subfolders = False
         if self.plan_path.exists() and not reset:
@@ -203,7 +211,7 @@ class Project:
     # --- computation -----------------------------------------------------------
     def signals(self, clip):
         f = self.cache_file(clip)
-        if not f.exists():
+        if not analyze.usable(f):
             return None
         key = (str(f), f.stat().st_mtime)
         if self._sig.get(str(f), (None,))[0] != key:
@@ -238,7 +246,8 @@ class Project:
         n_fr = len(sg["speed"])
 
         def piece(start, end, **kw):
-            a, b = max(0, int(round(start * fps))), min(n_fr, int(round(end * fps)))
+            a = min(max(0, int(round(start * fps))), n_fr - 1)      # a piece may lie past the end of a
+            b = max(a + 1, min(n_fr, int(round(end * fps))))        # clip that was replaced by a shorter one
             s, e = round(float(start), 3), round(float(end), 3)
             return dict(start=s, end=e, dur=round(e - s, 2), **kw, **segment.describe(sg, fps, a, b))
 
@@ -277,9 +286,38 @@ class Project:
                     curve=[round(float(x), 4) for x in sg["speed"][::max(1, int(fps / 5))]])
 
     def exported_rows(self):
-        return read_csv(self.out / "segments.csv")
+        return {**read_csv(self.out / "segments.csv"), **self.new_rows}
+
+    def current(self):
+        """The plan for the page. When the disk went away: the last known one, brought up to date
+        (and saved) once the disk is back."""
+        if self.plan is None:
+            return self.compute()
+        if (self.stale or self.unsaved) and disk.reachable(self.folder):
+            try:
+                self.compute()
+            except OSError:
+                pass
+        return self.plan
+
+    def disk_state(self):
+        """What the page says about the disk: None, or {message}."""
+        gone = disk.missing([self.folder])
+        if gone:
+            return dict(message=f"The disk is not reachable: {gone}. Reconnect it and press Retry. "
+                                "Until then the page shows the last known state.")
+        if self.unsaved:
+            return dict(message=f"Your last changes are not saved: {self.unsaved}")
+        return None
 
     def compute(self, save=True):
+        try:
+            return self._compute(save)
+        except OSError:
+            self.stale = True
+            raise
+
+    def _compute(self, save):
         with self.lock:
             rows = self.exported_rows()
             clips, files = [], self.clips()
@@ -304,14 +342,18 @@ class Project:
                              exported=sum(s["exported"] for s in on),
                              markers=sum(not m.get("off") for c in clips for m in c["markers"])),
                 clips=clips)
+            self.stale = False
             if save:
-                self.save()
+                try:
+                    self.save()
+                    self.unsaved = None
+                except OSError as e:
+                    self.unsaved = e.strerror or str(e)
+                    print(f"the plan is not saved: {e}", flush=True)
             return self.plan
 
     def save(self):
-        tmp = self.plan_path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.plan, ensure_ascii=False, indent=1))
-        tmp.replace(self.plan_path)
+        disk.replace_text(self.plan_path, json.dumps(self.plan, ensure_ascii=False, indent=1))
 
     def whatif(self, stem, marker_id):
         """What changes if a marker is allowed (or disallowed again)."""

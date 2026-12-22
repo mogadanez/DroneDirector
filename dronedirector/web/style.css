@@ -32,6 +32,7 @@ input[type=number] { width: 5.2em; padding: 2px 4px; }
 #params input.changed { border-color: var(--change); color: #fff; background: #3a3020; }
 #jobline { display: flex; align-items: center; gap: 10px; margin: 4px 0 2px; }
 #jobline progress { width: 220px; }
+#diskline { display: flex; align-items: center; gap: 10px; margin: 4px 0 2px; padding: 5px 10px; border-radius: 6px; background: #5a2a22; color: #fff; }
 #jobtext { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 main { flex: 1; display: flex; min-height: 0; }
@@ -40,7 +41,7 @@ main { flex: 1; display: flex; min-height: 0; }
   display: flex; flex-direction: column; min-height: 0; }
 #playerbox { position: relative; background: #000; aspect-ratio: 16 / 9; flex: none; }
 #player { width: 100%; height: 100%; display: block; }
-#noproxy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+#noproxy { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 0 24px; color: var(--muted); }
 #transport { display: flex; padding: 5px 10px; border-bottom: 1px solid var(--line); gap: 8px; flex: none; }
 #nowtime { font-variant-numeric: tabular-nums; }
 #info { padding: 8px 12px 30px; overflow-y: auto; flex: 1; }

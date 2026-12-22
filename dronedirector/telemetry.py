@@ -31,7 +31,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import __version__, analyze, recent
+from . import __version__, analyze, disk, recent
 
 PRIVACY_URL = "https://github.com/mogadanez/DroneDirector/blob/main/PRIVACY.md"
 GA_URL = "https://www.google-analytics.com/mp/collect"
@@ -429,7 +429,7 @@ def worked_on(project):
 def on_close(project, timeout=8):
     """The window closed: send what changed since the last upload (waits at most ~timeout s;
     if the server is slow or offline the upload stays in the outbox for the next start)."""
-    if project is not None and on("data") and worked_on(project):
+    if project is not None and on("data") and worked_on(project) and disk.reachable(project.folder):
         _upload(project, "close", timeout)
     if _sentry:
         import sentry_sdk
