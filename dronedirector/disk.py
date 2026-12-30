@@ -19,7 +19,11 @@ _probes = {}
 _lock = threading.Lock()
 
 
-class DiskGone(RuntimeError):
+class Expected(RuntimeError):
+    """A job ended for a reason that is not a bug: said to the user, not reported."""
+
+
+class DiskGone(Expected):
     """The folder is not reachable: nothing is wrong with the footage or the app."""
 
 

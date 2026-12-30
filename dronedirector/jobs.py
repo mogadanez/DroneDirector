@@ -46,7 +46,7 @@ class Job:
             except Exception as e:  # noqa: BLE001
                 self.error = str(e)
                 self.say(f"ERROR: {e}")
-                if not isinstance(e, disk.DiskGone):       # not a bug: nothing to report
+                if not isinstance(e, disk.Expected):       # not a bug: nothing to report
                     traceback.print_exc(file=sys.stderr)
                     telemetry.capture(e)
             finally:

@@ -20,16 +20,23 @@ User edits per clip (clips[].edits):
                                  piece touching them outside it joins them (one piece, one file)
   excluded [{start, end}]        auto pieces not to export
   preset   strict|balanced|lenient|null   this clip's detector thresholds (null: the folder's)
+
+"edited" in the plan is the time of the last change of params, edits or export settings (versions.py).
+
+Offline: when the footage is away, a project can be opened from the copy library.py keeps on this
+computer. Everything but analysis and export works; the changes go to that copy and are brought to the
+folder when it is back.
 """
 import copy
 import json
 import os
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
 
-from . import analyze, disk, segment
+from . import analyze, disk, segment, versions
 from .history import History
 from .export import read_csv, row_matches, starts_late, valid_bitrate
 
@@ -84,10 +91,14 @@ def find_clips(folder, subfolders=False, skip=()):
 
 
 class Project:
-    def __init__(self, folder, plan_path=None, reset=False):
-        self.folder = Path(folder).expanduser().resolve()
-        self.ws = self.folder / ".dronedirector"
-        self.plan_path = Path(plan_path).expanduser().resolve() if plan_path else self.folder / PLAN_NAME
+    def __init__(self, folder, plan_path=None, reset=False, offline=None):
+        """offline: folder with the copy kept on this computer; the footage folder is not touched."""
+        self.offline = Path(offline) if offline else None
+        self.folder = Path(folder) if offline else Path(folder).expanduser().resolve()
+        self.ws = self.offline or self.folder / ".dronedirector"
+        self.plan_path = Path(plan_path).expanduser().resolve() if plan_path else \
+            (self.offline or self.folder) / PLAN_NAME
+        self.keeper = None          # called with this project after each save (library.py)
         self.lock = threading.RLock()
         self.params = dict(segment.DEFAULTS)
         self.export = dict(EXPORT_DEFAULTS)
@@ -100,14 +111,21 @@ class Project:
         self.proxy_errors = {}      # {key: why its player proxy could not be made}
         self.folder_id = None
         self.subfolders = False
+        self._files = []            # clips the plan knows (offline: all there is to know)
+        self.edited = None
+        saved = None
         if self.plan_path.exists() and not reset:
-            self._load(json.loads(self.plan_path.read_text()))
+            saved = json.loads(self.plan_path.read_text())
+            self._load(saved)
+        self._file_id = self.folder_id      # the id in the plan file; library.py may give a copy a new one
         self.folder_id = self.folder_id or str(uuid.uuid4())
         if not self.subfolders and not self.clips():     # clips only in subfolders: read them
             self.subfolders = bool(find_clips(self.folder, True, (self.ws, self.out)))
-        hist = self.ws / "history.json" if self.plan_path == self.folder / PLAN_NAME \
+        hist = self.ws / "history.json" if self.plan_path.name == PLAN_NAME and \
+            self.plan_path.parent in (self.folder, self.offline) \
             else self.plan_path.with_name(f"{self.plan_path.stem}.history.json")
         self.history = History(hist)
+        self.edited = versions.stamp(saved, self.history.raw(), self.plan_path) if saved else time.time()
         self.history.start(self.state())
 
     # --- paths -----------------------------------------------------------------
@@ -132,7 +150,12 @@ class Project:
         """What is known about the flight data of a clip; the data itself is next to it (flight.py)."""
         return self.ws / "flight" / f"{self.key(clip)}.json"
 
+    def preview_file(self, name):
+        return (self.offline or self.out) / "_preview" / name
+
     def clips(self):
+        if self.offline:
+            return [self.folder / f for f in self._files]
         return find_clips(self.folder, self.subfolders, (self.ws, self.out))
 
     def clip_by_stem(self, stem):
@@ -160,6 +183,7 @@ class Project:
         self.export.update({k: v for k, v in data.get("export", {}).items() if k in EXPORT_DEFAULTS})
         if self.export["encoder"] == "x265":     # old name of the software encoder
             self.export["encoder"] = "sw"
+        self._files = [c["file"] for c in data.get("clips", [])]
         for c in data.get("clips", []):
             e = empty_edits()
             e.update({k: v for k, v in (c.get("edits") or {}).items() if k in e})
@@ -183,13 +207,14 @@ class Project:
             self.params = dict(segment.DEFAULTS)
             self.params.update(st["params"])
             self.edits = st["edits"]
+            self.edited = time.time()
             self.compute()
             return dict(label=what["label"], stem=what["stem"])
 
     def apply(self, data):
         """Edits from the page: {params?, export?, edits?: {stem: edits}, subfolders?}."""
         with self.lock:
-            before = self.state()
+            before, settings = self.state(), (dict(self.export), self.subfolders)
             if "subfolders" in data:
                 self.subfolders = bool(data["subfolders"])
             if "params" in data:
@@ -211,6 +236,8 @@ class Project:
                     ee["preset"] = None
                 self.edits[stem] = ee
             self.history.record(before, self.state())
+            if (before, settings) != (self.state(), (dict(self.export), self.subfolders)):
+                self.edited = time.time()
             return self.compute()
 
     # --- computation -----------------------------------------------------------
@@ -291,14 +318,14 @@ class Project:
                     curve=[round(float(x), 4) for x in sg["speed"][::max(1, int(fps / 5))]])
 
     def exported_rows(self):
-        return {**read_csv(self.out / "segments.csv"), **self.new_rows}
+        return {**read_csv((self.offline or self.out) / "segments.csv"), **self.new_rows}
 
     def current(self):
         """The plan for the page. When the disk went away: the last known one, brought up to date
         (and saved) once the disk is back."""
         if self.plan is None:
             return self.compute()
-        if (self.stale or self.unsaved) and disk.reachable(self.folder):
+        if (self.stale or self.unsaved) and disk.reachable(self.offline or self.folder):
             try:
                 self.compute()
             except OSError:
@@ -306,7 +333,10 @@ class Project:
         return self.plan
 
     def disk_state(self):
-        """What the page says about the disk: None, or {message}."""
+        """What the page says about the disk: None, or {message, offline?}."""
+        if self.offline:
+            return dict(offline=True, message=f"Offline: the footage is not reachable ({self.folder}). You can "
+                        "review and edit; export and analysis need the footage.")
         gone = disk.missing([self.folder])
         if gone:
             return dict(message=f"The disk is not reachable: {gone}. Reconnect it and press Retry. "
@@ -332,13 +362,13 @@ class Project:
                 cp = self.clip_plan(c, self.edits.get(key) or empty_edits(), pbase=bases[key])
                 cp["proxy"] = self.proxy_file(c).exists()
                 for s in cp["segments"]:
-                    s["exported"] = row_matches(rows.get(f"{s.get('name')}.mp4"), s,
-                                                self.export["codec"], self.out) \
-                        and not starts_late(self.out / f"{s['name']}.mp4")
+                    s["exported"] = row_matches(rows.get(f"{s.get('name')}.mp4"), s, self.export["codec"],
+                                                None if self.offline else self.out) \
+                        and (bool(self.offline) or not starts_late(self.out / f"{s['name']}.mp4"))
                 clips.append(cp)
             on = [s for c in clips for s in c["segments"] if s["enabled"]]
             self.plan = dict(
-                version=VERSION, tool="DroneDirector", folder_id=self.folder_id,
+                version=VERSION, tool="DroneDirector", folder_id=self.folder_id, edited=self.edited,
                 computed=datetime.now().isoformat(timespec="seconds"),
                 folder=str(self.folder), subfolders=self.subfolders,
                 params=self.params, export=self.export,
@@ -355,10 +385,19 @@ class Project:
                 except OSError as e:
                     self.unsaved = e.strerror or str(e)
                     print(f"the plan is not saved: {e}", flush=True)
+                if self.keeper:
+                    self.keeper(self)
             return self.plan
 
     def save(self):
+        try:
+            there = json.loads(self.plan_path.read_text(encoding="utf-8")).get("folder_id")
+        except (FileNotFoundError, NotADirectoryError, ValueError, AttributeError):
+            there = None
+        if there and there not in (self.folder_id, self._file_id):      # another disk with the same name
+            raise OSError(f"another project is in {self.folder} now")
         disk.replace_text(self.plan_path, json.dumps(self.plan, ensure_ascii=False, indent=1))
+        self._file_id = self.folder_id
 
     def whatif(self, stem, marker_id):
         """What changes if a marker is allowed (or disallowed again)."""

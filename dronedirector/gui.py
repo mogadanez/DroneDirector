@@ -36,21 +36,17 @@ def main(argv=None):
     import webview
 
     from . import ffbin, recent, telemetry, updates
-    from .project import Project
     from .server import App, make_server
 
     print(f"ffmpeg: {ffbin.FFMPEG}", flush=True)
     folder = next((a for a in argv if not a.startswith("-")), None)
-    project = None
-    if folder and Path(folder).is_dir() and recent.count_clips(folder):
-        project = Project(folder)
-        project.compute()
-    app = App(project, gui=True)
+    app = App(gui=True)
     telemetry.start(gui=True)
     updates.start()
     httpd = make_server(app, 0)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
-    app.autoscan()
+    if folder and Path(folder).is_dir() and recent.count_clips(folder):
+        app.open(folder)
     url = f"http://127.0.0.1:{httpd.server_port}/"
     print(f"page: {url}", flush=True)
 
@@ -69,14 +65,14 @@ def main(argv=None):
     app.file_picker = file_picker
 
     def on_closing():
-        # ask before quitting only while an export or scan runs
-        window.confirm_close = app.busy()
+        # ask before quitting only while something runs
+        window.confirm_close = app.busy() or app.transferring()
         return True
     window.events.closing += on_closing
 
     webview.settings["OPEN_EXTERNAL_LINKS_IN_BROWSER"] = True
     webview.start(localization={
-        "global.quitConfirmation": "An export or scan is still running. Quit and stop it?",
+        "global.quitConfirmation": "An export, a scan or a transfer is still running. Quit and stop it?",
         "global.quit": "Quit", "global.cancel": "Cancel"})
     # window closed
     print("window closed: stopping", flush=True)

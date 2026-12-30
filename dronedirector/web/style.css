@@ -170,13 +170,13 @@ main { flex: 1; display: flex; min-height: 0; }
 button.big { font-size: 15px; padding: 9px 20px; }
 .pathform { display: flex; gap: 6px; }
 .pathform input { flex: 1; }
-.recent { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px;
+.project { display: flex; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 7px;
   margin-bottom: 6px; background: var(--panel); cursor: pointer; }
-.recent:hover { border-color: var(--accent); }
-.recent.gone { opacity: .5; cursor: default; }
-.recent .rname { flex: 1; min-width: 0; }
-.recent b { display: block; font-size: 14px; }
-.recent small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project:hover { border-color: var(--accent); }
+.project.gone { cursor: default; } .project.gone .rname { opacity: .55; }
+.project .rname { flex: 1; min-width: 0; }
+.project .rname > b { display: block; font-size: 14px; }
+.project small { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #folder { cursor: pointer; }
 #folder:hover { color: var(--text); text-decoration: underline dotted; }
 
@@ -186,6 +186,7 @@ button.big { font-size: 15px; padding: 9px 20px; }
   margin-bottom: 6px; background: var(--panel); cursor: pointer; }
 .opt input { margin-top: 3px; }
 .opt b { display: block; font-size: 13.5px; }
+.opt small b { display: inline; font-size: inherit; }
 .opt small { display: block; color: var(--muted); margin-top: 2px; }
 .opt a, .share-links a, .powered a, #sample a { color: var(--accent); text-decoration: none; }
 .share-links { font-size: 12px; margin: 6px 2px 0; }
@@ -246,3 +247,22 @@ table.dv label { margin-left: 0; }
 .clip-preset { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin: 8px 0; }
 .clip-preset b { margin-right: 6px; }
 .clip-preset button.active { background: #4a90e2; color: #fff; border-color: #4a90e2; }
+
+/* projects, cold storage */
+.project { flex-wrap: wrap; }
+.project .badge { margin-left: 8px; vertical-align: 1px; }
+.badge.cold { background: #2b4a63; color: #cfe6f8; } .badge.away { background: #5a2a22; color: #fff; }
+.project .pbtn { display: flex; gap: 6px; align-items: center; }
+.project .pmove { flex-basis: 100%; display: flex; align-items: center; gap: 10px; color: var(--muted); font-size: 12px; }
+.project .pmove progress { width: 200px; flex: none; }
+.project .pmove.bad { color: #f0a08f; }
+.project .pmove span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#coldHint a { color: var(--accent); text-decoration: none; }
+#coldBox label { cursor: pointer; }
+.coldpath { margin-top: 6px; }
+.coldpath code { font-size: 12px; overflow-wrap: anywhere; }
+#coldDlg { width: min(620px, 92vw); }
+#coldDlg td { overflow-wrap: anywhere; }
+.warn { color: #f0a08f; }
+#moveline { cursor: pointer; }
+#diskline span { flex: 0 1 auto; } #diskline button { flex: none; white-space: nowrap; }

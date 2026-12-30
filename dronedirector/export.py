@@ -138,8 +138,8 @@ def resolve_bitrate(src, codec, setting, src_codec=None):
 
 def row_matches(row, seg, codec, out):
     """Whether an exported row is this piece: same bounds and codec setting, file present.
-    Rows written before the codec column existed were HEVC."""
-    return bool(row and (out / row["file"]).exists()
+    Rows written before the codec column existed were HEVC. out None: the file cannot be looked at."""
+    return bool(row and (out is None or (out / row["file"]).exists())
                 and (row.get("codec") or "hevc") == codec
                 and abs(float(row["start"]) - seg["start"]) < 0.05
                 and abs(float(row["end"]) - seg["end"]) < 0.05)

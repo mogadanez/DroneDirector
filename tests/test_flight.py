@@ -5,7 +5,7 @@ import time
 
 import pytest
 
-from dronedirector import analyze, flight, jobs, server, telemetry
+from dronedirector import analyze, flight, jobs, server
 from dronedirector.ffbin import FFMPEG, FFPROBE
 from dronedirector.project import Project
 
@@ -95,9 +95,8 @@ def test_folder_analyzed_earlier_gets_its_flight_data(folder, monkeypatch):
     assert set(files(folder)) == {"A.djmd", "A.json"}
 
 
-def test_opening_an_old_folder_scans_it_once(folder, monkeypatch):
+def test_opening_an_old_folder_scans_it_once(folder):
     make_clip(folder / "B.MP4", words=())                       # nothing to keep: must not scan every time
-    monkeypatch.setattr(telemetry, "event", lambda *a, **kw: None)
     jobs.scan(jobs.Job("scan"), Project(folder))
     for f in (folder / ".dronedirector" / "flight").iterdir():
         f.unlink()

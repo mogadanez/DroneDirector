@@ -10,8 +10,8 @@ only request made by default is the daily new-version check (below), which sends
 When on:
 
 - **Usage events** go to Google Analytics 4: the app was opened, a folder was opened or scanned, an
-  export finished, params, presets or export settings were changed, a marker was allowed or a piece was
-  edited. Each event carries only counts, timings and setting names (for example: 21 clips, 26 pieces,
+  export finished, a project was moved to or from cold storage, params, presets or export settings were
+  changed, a marker was allowed or a piece was edited. Each event carries only counts, timings and setting names (for example: 21 clips, 26 pieces,
   8.6 minutes of video, codec h264). The events are linked by a random install id, plus the app and macOS
   versions.
 - **Error reports** go to Sentry: the error message and the stack trace, the app and macOS versions and
@@ -48,6 +48,13 @@ when you delete the original clips.
 It stays on your computer. None of the options above sends it. If you give someone the footage folder, the
 hidden folder goes with it and shows where you flew, just as the original clips do: delete
 `.dronedirector/flight` first if you do not want that.
+
+## Projects and cold storage
+
+The list of your projects, with their folders, and a copy of each project's plan, analysis and player copies (small
+versions of the clips) are kept on this computer in `~/Library/Application Support/DroneDirector`. They are not sent
+anywhere. Removing a project from the list deletes its copy there. Cold storage is a folder you pick: the app copies
+projects only to it and back.
 
 ## New-version check
 

@@ -10,8 +10,9 @@ from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import analyze, disk, export, ffbin, flight, jobs, recent, resolve, segment, telemetry, updates
-from .project import EXPORT_DEFAULTS, Project
+from . import (analyze, cold, disk, export, ffbin, flight, jobs, library, recent, resolve, segment,
+               telemetry, updates)
+from .project import EXPORT_DEFAULTS, PLAN_NAME, Project
 
 WEB = Path(__file__).resolve().parent / "web"
 
@@ -21,7 +22,8 @@ class NoFolder(RuntimeError):
 
 
 class App:
-    """State of the page server: the open folder (may be none: start screen) and the job."""
+    """State of the page server: the open project (may be none: start screen), its job, and the transfer
+    to or from cold storage, which may be of another project."""
 
     def __init__(self, project=None, picker=None, gui=False):
         self.project = project
@@ -29,9 +31,9 @@ class App:
         self.file_picker = recent.pick_file_osascript
         self.gui = gui
         self.job = None
-        self.lock = threading.Lock()
-        if project:
-            recent.add(project.folder)
+        self.pid = None             # id of the open project in the list (library.py)
+        self.moving = None          # cold.Transfer, also when it is finished
+        self.lock = threading.RLock()
 
     def meta(self):
         pr = self.project
@@ -47,9 +49,23 @@ class App:
             raise NoFolder("no folder is open")
         return self.project
 
+    def footage(self):
+        """The open project, for work that reads the clips."""
+        pr = self.need()
+        if pr.offline:
+            raise RuntimeError(f"the footage is not reachable: {pr.folder}. Reconnect its disk or press Find media")
+        return pr
+
+    def projects(self):
+        lib = library.load()
+        return dict(projects=library.rows(), cold=dict(lib["cold"], keep_player=lib["keep_player"]),
+                    moving=self.moving.state() if self.moving else None, open=self.pid)
+
     def payload(self, plan=None):
+        self.follow()
         pr = self.project
-        return dict(plan=(plan or pr.current()) if pr else None, recent=recent.load(),
+        return dict(plan=(plan if plan and plan is pr.plan else pr.current()) if pr else None, pid=self.pid,
+                    moving=self.moving.state() if self.moving else None,
                     disk=pr.disk_state() if pr else None,
                     proxy_errors=pr.proxy_errors if pr else {},
                     history=pr.history.view() if pr else None, resolve=resolve.state(), meta=self.meta(),
@@ -59,28 +75,157 @@ class App:
     def busy(self):
         return bool(self.job and self.job.running)
 
-    def open(self, folder):
-        """Switch to another footage folder; refuses while a job runs."""
-        f = Path(folder).expanduser()
-        if not disk.reachable(f, 5):
-            raise RuntimeError(f"no such folder, or its disk is not reachable: {f}")
-        if recent.count_clips(f) == 0:
-            raise RuntimeError(f"no .mp4 / .mov clips in {f}")
+    def transferring(self, pid=None):
+        """Whether a transfer runs (of this project)."""
+        m = self.moving
+        return bool(m and m.running and pid in (None, m.pid))
+
+    def open(self, folder=None, pid=None, quiet=False):
+        """Switch to another project: a folder, or one from the list by its id; refuses while a job runs.
+        When its footage is away, the copy kept on this computer is opened."""
+        e = library.entry(pid) if pid else None
+        if pid and not e:
+            raise RuntimeError("this project is not in the list any more")
+        if e:
+            f = library.active(e)
+        else:
+            f = Path(folder).expanduser()
+            if not disk.reachable(f, 5):
+                raise RuntimeError(f"no such folder, or its disk is not reachable: {f}")
+            f = f.resolve()
+            if recent.count_clips(f) == 0:
+                raise RuntimeError(f"no .mp4 / .mov clips in {f}")
+            e = library.match(f)
+        if e and self.transferring(e["id"]):
+            raise RuntimeError(f"{library.name(e)} is being moved: wait until it finishes, or stop it")
         with self.lock:
             if self.busy():
                 raise RuntimeError(f"wait until {self.job.kind} finishes")
-            pr = Project(f)
+            if f:
+                if e and (library.plan_id(f) or library.unsaved(e["id"])):
+                    library.restore(e["id"], f)
+                    pr = Project(f)
+                else:
+                    pr = library.from_scratch(f, e)
+            else:
+                pr = library.open_offline(e)
+                if not pr:
+                    raise RuntimeError(f"the footage is not reachable ({e['folder'] or e['cold']}) and there is no "
+                                       "copy of this project on this computer. Press Find media if it was moved")
             pr.compute()
             self.project, self.job = pr, None
-        recent.add(pr.folder)
+            if self.moving and not self.moving.running:     # its last message is old news now
+                self.moving = None
+            self.pid = library.register(pr, e)["id"]
         s = pr.plan["summary"]
-        telemetry.event("folder_opened", clips=s["clips"], pieces=s["pieces"],
-                        analyzed=sum(c["analyzed"] for c in pr.plan["clips"]))
+        if not quiet:
+            telemetry.event("folder_opened", clips=s["clips"], pieces=s["pieces"], offline=int(bool(pr.offline)),
+                            analyzed=sum(c["analyzed"] for c in pr.plan["clips"]))
+        self.keep_player(pr)
         self.autoscan()
+
+    def follow(self):
+        """The disk of the open project went away: go on with the copy kept here. It is back: return to the
+        folder, with the changes made in between."""
+        pr = self.project
+        if not pr or not self.pid or self.busy() or self.transferring(self.pid):
+            return
+        e = library.entry(self.pid)
+        if not e:
+            return
+        try:
+            if pr.offline:
+                if library.active(e, disk.PROBE):
+                    self.open(pid=self.pid, quiet=True)
+            elif not library.there(pr.folder, e=e):
+                off = library.open_offline(e, pr)
+                if off:
+                    off.compute()
+                    with self.lock:
+                        self.project = off
+        except (OSError, RuntimeError) as err:
+            print(f"still {'offline' if pr.offline else 'on the last known state'}: {err}", flush=True)
+
+    def edit(self, fn):
+        """A change of the open project. When its disk is gone the change goes to the copy kept here."""
+        if not self.need().offline:         # another disk with the same name may be in its place
+            self.follow()
+        pr = self.need()
+        e = library.entry(self.pid) if self.pid and not pr.offline and self.busy() else None
+        if e and library.gone(pr.folder, e):            # follow() waits for the job
+            raise RuntimeError(f"{pr.folder} is away, or another project is there now: wait until {self.job.kind} finishes")
+        try:
+            return fn(pr)
+        except OSError:
+            self.follow()
+            if self.project is pr:
+                raise
+            return self.project.plan
+
+    def keep_player(self, pr):
+        """Copy what is needed to look at the project without its footage, in the background."""
+        pid = self.pid
+        if pr.offline or not pr.keeper:
+            return
+
+        def run():
+            try:
+                library.keep_heavy(pr.folder, pr.out, pid)
+            except OSError as e:
+                print(f"the copy for offline work is not complete: {e}", flush=True)
+        threading.Thread(target=run, daemon=True).start()
+
+    # --- cold storage and lost footage -------------------------------------------------
+    def move(self, pid, way=None, name=None):
+        """Start a transfer, or go on with the one that was not finished."""
+        with self.lock:
+            if self.transferring():
+                raise RuntimeError(f"wait until {self.moving.name} is moved, or stop it")
+            e = library.entry(pid)
+            if not e:
+                raise RuntimeError("this project is not in the list any more")
+            p = cold.pending(pid)
+            if p:
+                way, src, dst = p["way"], p["src"], p["dst"]
+            else:
+                src, dst = cold.target(e, way, name)
+                if way == "out":                # in the list since 0.1.10, not opened since
+                    if not library.there(src, 5, e):
+                        raise disk.DiskGone(f"{library.name(e)} is not in {src} now")
+                    e = library.match(src) or e
+                    if not library.plan_id(src):
+                        pr = library.from_scratch(src, e)
+                        pr.compute()
+                        e = library.register(pr, e)
+                    if self.pid == pid:
+                        self.pid = e["id"]
+                    pid = e["id"]
+            if self.pid == pid:
+                if self.busy():
+                    raise RuntimeError(f"wait until {self.job.kind} finishes")
+                self.project = self.pid = self.job = None
+            self.moving = cold.Transfer(pid, way, src, dst, echo=True).run()
+
+    def find(self, pid, folder, accept=False):
+        """Find media: where the project is now; {partial} when only some of its clips are there."""
+        e = library.entry(pid)
+        if not e:
+            raise RuntimeError("this project is not in the list any more")
+        if self.busy() or self.transferring(pid):
+            raise RuntimeError("wait until the running job finishes")
+        hit = library.find_media(e, folder)
+        if not hit:
+            raise RuntimeError(f"no clips of {library.name(e)} in {folder} or its subfolders")
+        if hit["missing"] and not hit["same"] and not accept:
+            return dict(partial=dict(hit, missing=hit["missing"][:10]))
+        self.open(pid=library.relink(pid, hit["folder"])["id"])
+        return self.payload()
 
     def autoscan(self):
         """Analyze new clips, keep their flight data and make missing proxies in the background."""
         pr = self.project
+        if pr and pr.offline:
+            return
         try:
             if pr and any(not analyze.usable(pr.cache_file(c)) or not pr.proxy_file(c).exists()
                           or not flight.kept(c, pr.flight_file(c)) for c in pr.clips()):
@@ -98,10 +243,11 @@ class App:
                 raise
             finally:
                 job_done(kind, pr, time.time() - t, err)
+                self.keep_player(pr)
         with self.lock:
             if self.job and self.job.running:
                 raise RuntimeError(f"already running: {self.job.kind}")
-            self.job = jobs.Job(kind, echo=True).run(body, self.need(), *args)
+            self.job = jobs.Job(kind, echo=True).run(body, self.footage(), *args)
             return self.job.state()
 
     def apply(self, data):
@@ -113,7 +259,7 @@ class App:
             return {k: len(v) for k, v in e.items() if isinstance(v, list)}, e.get("preset")
         old_e = {stem: counts(stem) for stem in (data.get("edits") or {})}
         old_sub = pr.subfolders
-        plan = pr.apply(data)
+        plan = self.edit(lambda p: p.apply(data))
         if pr.subfolders != old_sub:
             telemetry.event("subfolders", on=int(pr.subfolders))
             self.autoscan()
@@ -138,7 +284,11 @@ class App:
         pr = self.need()
         cur = pr.history.pos
         target = {"undo": cur - 1, "redo": cur + 1}.get(action, pos)
-        what = pr.go(int(target)) if target is not None else None
+        entry = pr.history.items[max(int(target), cur)] if target is not None \
+            and 0 <= int(target) < len(pr.history.items) and int(target) != cur else None
+        what = self.edit(lambda p: p.go(int(target))) if entry else None
+        if what and "label" not in what:            # went on offline: the plan came back instead
+            what = dict(label=entry["label"], stem=entry["stem"])
         if what:
             telemetry.event("history", action=action, steps=abs(int(target) - cur))
         return dict(self.payload(), did=dict(action=action, **what) if what else None)
@@ -223,8 +373,20 @@ def make_handler(app):
                 telemetry.capture(e)
             self.send(500, dict(error=str(e)))
 
+        def ours(self):
+            """Only this page may talk to the server: not another site open in a browser (its requests have
+            another Host, or a content type a page cannot send elsewhere without permission)."""
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            ok = host in ("127.0.0.1", "localhost") and (
+                self.command == "GET" or (self.headers.get("Content-Type") or "").startswith("application/json"))
+            if not ok:
+                self.send(403, dict(error="not allowed"))
+            return ok
+
         def do_GET(self):
             p = self.path.split("?")[0]
+            if not self.ours():
+                return
             try:
                 if p == "/":
                     return self.file(WEB / "index.html")
@@ -232,6 +394,10 @@ def make_handler(app):
                     return self.file(WEB / p[1:])
                 if p == "/api/plan":
                     return self.send(200, app.payload())
+                if p == "/api/projects":
+                    return self.send(200, app.projects())
+                if p == "/api/cold/job":
+                    return self.send(200, app.moving.state() if app.moving else None)
                 if p == "/api/job":
                     return self.send(200, app.job.state() if app.job else None)
                 if p == "/api/update":
@@ -250,8 +416,8 @@ def make_handler(app):
                         return self.file(f)
                     return self.send(404, dict(error="proxy is not ready yet"))
                 m = re.fullmatch(r"/preview/([\w.-]+\.jpg)", p)
-                if m and app.project and (app.project.out / "_preview" / m.group(1)).exists():
-                    return self.file(app.project.out / "_preview" / m.group(1))
+                if m and app.project and app.project.preview_file(m.group(1)).exists():
+                    return self.file(app.project.preview_file(m.group(1)))
                 self.send(404, dict(error="not found"))
             except (BrokenPipeError, ConnectionResetError):
                 pass
@@ -260,17 +426,47 @@ def make_handler(app):
 
         def do_POST(self):
             p = self.path.split("?")[0]
+            if not self.ours():
+                return
             try:
                 data = self.body()
                 if p == "/api/pick":          # native folder dialog -> {folder: path | null}
                     start = data.get("start") or (str(app.project.folder.parent) if app.project else None)
                     return self.send(200, dict(folder=app.picker(start)))
                 if p == "/api/open":
-                    app.open(data["folder"])
+                    app.open(data.get("folder"), data.get("id"))
                     return self.send(200, app.payload())
-                if p == "/api/recent/remove":
-                    recent.remove(data["folder"])
-                    return self.send(200, dict(recent=recent.load()))
+                if p == "/api/projects/remove":     # from the list; the project itself is not touched
+                    if app.transferring(data["id"]) or cold.pending(data["id"]):
+                        raise RuntimeError("finish its transfer or cancel it first")
+                    if app.pid != data["id"]:
+                        library.remove(data["id"])
+                    return self.send(200, app.projects())
+                if p == "/api/find":
+                    return self.send(200, app.find(data["id"], data["folder"], bool(data.get("accept"))))
+                if p == "/api/cold":          # settings
+                    library.settings(data.get("on"), data.get("path"), data.get("keep_player"))
+                    library.look_in_cold()
+                    return self.send(200, app.projects())
+                if p == "/api/cold/look":
+                    library.look_in_cold()
+                    return self.send(200, app.projects())
+                if p == "/api/cold/check":    # what a transfer would do
+                    e = library.entry(data["id"])
+                    return self.send(200, cold.check(e, data["way"], data.get("name")))
+                if p == "/api/cold/move":
+                    app.move(data["id"], data.get("way"), data.get("name"))
+                    return self.send(200, app.projects())
+                if p == "/api/cold/stop":
+                    if app.moving:
+                        app.moving.stopping.set()
+                    return self.send(200, app.projects())
+                if p == "/api/cold/cancel":
+                    if app.transferring(data["id"]):
+                        raise RuntimeError("stop it first")
+                    cold.give_up(data["id"])
+                    app.moving = None
+                    return self.send(200, app.projects())
                 if p == "/api/plan":          # params and edits -> recompute and write the JSON
                     return self.send(200, app.payload(app.apply(data)))
                 if p == "/api/telemetry":     # consent from the start screen / settings
@@ -337,10 +533,13 @@ def make_server(app, port=8765):
 
 
 def serve(project, port=8765, open_browser=True):
-    app = App(project)
+    app = App()
     telemetry.start(gui=False)
     updates.start()
-    if project:
+    if project and project.plan_path == project.folder / PLAN_NAME:
+        app.open(project.folder)
+    elif project:                           # with another plan file: not one of the projects in the list
+        app.project = project
         project.compute()
         app.autoscan()
     httpd = make_server(app, port)

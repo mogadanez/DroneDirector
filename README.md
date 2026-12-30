@@ -27,7 +27,7 @@ Requirements:
   next to the clips (about 5 % of the footage size); exported pieces go to `cuts/`.
 
 `DroneDirector.app` has everything inside: Python, the page in a native window and its own ffmpeg.
-Open it, pick a folder with clips (recent folders are listed on the start screen), review, export.
+Open it, pick a folder with clips (it joins the list of projects on the start screen), review, export.
 It tells you when a new version is out. Logs: `~/Library/Logs/DroneDirector/dronedirector.log`.
 
 Build it yourself:
@@ -74,6 +74,42 @@ the GitHub releases API (no data sent; off in ⚙).
 
 ffmpeg inside the app is LGPL 2.1+, unmodified; its license and build flags are in
 `DroneDirector.app/Contents/Resources/licenses/`.
+
+## Projects, cold storage and work without the footage
+
+Every folder you open is a **project**. Its plan, analysis and exported pieces stay in the folder, so it can be
+moved or copied as one thing; the app knows it by an id in the plan, not by its path.
+
+**Cold storage** is a big or slow disk (NAS, USB drive) for finished projects. Turn it on in Settings and pick a
+folder; the list of projects then shows where each one is and gets two buttons:
+
+- **Move to cold storage** copies the whole folder, reads every file back from that disk and compares its SHA-256.
+  Only when all files are the same, the copy on this computer is deleted (at once, not to the Trash).
+- **Take back** copies the project to this computer the same way. The copy in cold storage stays.
+
+A transfer shows its progress and can be stopped. After a stop, a crash, a full disk or a lost connection
+**Resume** goes on from the same place, inside a big file too. **Cancel** deletes what was copied so far.
+
+When a project is in both places, only what changed is copied, and **the newer version wins**: a plan is as new as
+its last edit, not its last opening. Edits made on both sides are both kept: the older version is one step back in
+**History**. A clip, or any other file of yours, that is different on both sides is kept twice: the other one goes to
+`.dronedirector/versions/`. Footage deleted on one side is never deleted on the other. Files that did not change are
+read again in cold storage before the copy on this computer is deleted, so moving a project there for the second time
+is not much faster than the first. Finder tags, comments and creation dates of files are not copied.
+
+Projects put into the cold storage folder by hand or by another computer, and those that were there before you turned
+it on, show up in the list by themselves. A path is not a proof: another disk with the same name, or new footage in a
+folder you use again, is not taken for the old project.
+
+**Offline.** When the disk of a project is away, the project still opens: you can play the clips and edit the cuts,
+only analysis and export wait for the footage. The changes go to the folder when it is back. For that the app keeps the
+plan, the analysis and the player copies on this computer (about 3 % of the footage size; no extra space while the
+project is on the same disk; can be turned off in Settings).
+
+**Find media.** If you moved or renamed a folder, press **Find media…** and pick the new place, or any folder above it:
+the project is looked for four folders deep, by its id or by the names and sizes of its clips.
+
+The list of recent folders of 0.1.10 and older becomes the list of projects at the first start.
 
 ## Command line (macOS)
 
@@ -201,6 +237,10 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 <folder>/.dronedirector/proxy/     player proxies for the page
 <folder>/.dronedirector/luts/      display LUT for the player and previews
 <folder>/.dronedirector/flight/    raw DJI flight data of each clip (djmd, SRT; json: packet times and sizes)
+<folder>/.dronedirector/versions/  clips that were different here and in cold storage: the older ones
+<folder>/.dronedirector/cold.json  in cold storage: size, time and SHA-256 of every file
+~/Library/Application Support/DroneDirector/projects.json  the list of projects and the settings of cold storage
+~/Library/Application Support/DroneDirector/projects/      what is kept of each project for work without its footage
 <folder>/cuts/                     <clip>_NN.mp4, segments.csv, _preview/
 ~/Library/Application Support/DroneDirector/   recent folders, settings (data-sharing choices), outbox, update check
 ~/Library/Logs/DroneDirector/                  app log

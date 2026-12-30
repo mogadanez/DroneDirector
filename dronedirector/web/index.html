@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=17">
+<link rel="stylesheet" href="/style.css?v=18">
 </head>
 <body>
 <section id="start" hidden>
@@ -16,11 +16,15 @@
     <div class="start-actions">
       <button id="btnPick" class="primary big">Open folder…</button>
       <button id="btnBack" hidden></button>
+      <span class="spacer"></span>
+      <button id="btnSettings2" title="Cold storage, new versions, data sharing">Settings…</button>
     </div>
     <form id="pathForm" class="pathform"><input id="pathInput" placeholder="or paste a folder path" spellcheck="false"><button>Open</button></form>
     <p id="startMsg" class="muted"></p>
-    <h3 id="recentTitle">Recent folders</h3>
-    <div id="recent"></div>
+    <h3 id="projectsTitle">Projects</h3>
+    <div id="projects"></div>
+    <p id="coldHint" class="muted small-note" hidden>Done with a project? <a href="#" id="coldSetup">Set up cold storage</a>
+      to move finished projects to another disk and take them back when you need them.</p>
     <div id="share" hidden>
       <h3>Help improve DroneDirector</h3>
       <label class="opt" id="optUsageRow"><input type="checkbox" id="optUsage">
@@ -48,6 +52,7 @@
     <span id="folder" class="muted" title="Open another folder"></span>
     <span id="summary"></span>
     <span class="group">
+    <span id="moveline" class="muted" hidden title="Show the projects"></span>
     <a id="updateLink" class="update" target="_blank" rel="noopener" hidden></a>
     <button id="btnOpen" title="Open another folder">Open…</button>
     <a class="kofi" href="https://ko-fi.com/U7U7CK6R1" target="_blank" rel="noopener" title="Support DroneDirector on Ko-fi"><img src="/kofi.svg" alt="Support me on Ko-fi"></a>
@@ -75,7 +80,7 @@
     <button id="btnDavinci" class="primary" hidden title="Put the exported pieces in a new DaVinci Resolve project, graded with your template, with a render job per piece queued">Prepare for DaVinci…</button>
     </span>
   </div>
-  <div id="diskline" hidden><span id="disktext"></span><button id="btnRetry">Retry</button></div>
+  <div id="diskline" hidden><span id="disktext"></span><button id="btnRetry">Retry</button><button id="btnFind" hidden title="Show where the footage is now, if it was moved or its disk has another name">Find media…</button></div>
   <div id="jobline" hidden><progress id="jobbar"></progress><span id="jobtext"></span></div>
 </header>
 <main>
@@ -113,8 +118,32 @@
     <div class="dlg-actions"><button type="button" id="cfCancel">Cancel</button><button type="button" id="cfOk" class="primary"></button></div>
   </form>
 </dialog>
+<dialog id="coldDlg">
+  <form method="dialog">
+    <h3 id="cdTitle"></h3>
+    <table class="dv">
+      <tr><td>From</td><td id="cdFrom"></td></tr>
+      <tr><td>To</td><td><span id="cdTo"></span> <button type="button" id="cdPick" class="small">Choose…</button></td></tr>
+      <tr id="cdNameRow"><td>Name there</td><td><input id="cdName" size="28" spellcheck="false"></td></tr>
+      <tr><td>Size</td><td id="cdSize"></td></tr>
+    </table>
+    <p id="cdText" class="muted"></p>
+    <p id="cdWarn" class="warn" hidden></p>
+    <div class="dlg-actions"><button type="button" id="cdCancel">Cancel</button><button type="button" id="cdOk" class="primary"></button></div>
+  </form>
+</dialog>
 <dialog id="settings">
   <div class="dlg-head"><h3>Settings</h3><button id="settingsClose">×</button></div>
+  <div class="opt" id="coldBox"><input type="checkbox" id="optCold">
+    <div><label for="optCold"><b>Cold storage</b></label>
+    <small>A big or slow disk (NAS, USB drive) for finished projects. The list of projects gets the buttons
+      <b>Move to cold storage</b> and <b>Take back</b>. Every copy is read back and compared before anything is deleted
+      here.</small>
+    <div class="coldpath"><code id="coldPath">no folder yet</code> <button id="coldPick" class="small">Choose…</button></div></div></div>
+  <label class="opt"><input type="checkbox" id="optKeep">
+    <span><b>Keep player copies on this computer</b>
+    <small>Lets you review and edit a project while its disk is away or it is in cold storage. Takes about 3 % of the
+      footage size; nothing extra while the project is on this disk.</small></span></label>
   <div id="settingsBody"></div>
   <label class="opt"><input type="checkbox" id="optUpdates">
     <span><b>Check for new versions</b>
@@ -153,6 +182,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=21"></script>
+<script src="/app.js?v=22"></script>
 </body>
 </html>

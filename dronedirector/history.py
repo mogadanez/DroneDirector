@@ -101,6 +101,9 @@ class History:
         except (OSError, ValueError, KeyError, TypeError):
             self.items, self.pos = [], -1
 
+    def raw(self):
+        return dict(pos=self.pos, items=self.items)
+
     def current(self):
         return self.items[self.pos]["state"] if self.items else None
 
@@ -125,6 +128,12 @@ class History:
         self.pos = len(self.items) - 1
         self.save()
 
+    def put_before(self, t, label, state):
+        """An entry one step before the current one: undo goes to it."""
+        self.items.insert(self.pos, dict(t=t, label=label, stem=None, state=copy.deepcopy(state)))
+        self.pos += 1
+        self.save()
+
     def go(self, pos):
         """The state at entry pos and the entry that says what changed (undone or redone)."""
         if not self.items or not 0 <= pos < len(self.items) or pos == self.pos:
@@ -140,7 +149,8 @@ class History:
 
     def save(self):
         try:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
+            self.path.parent.mkdir(exist_ok=True)       # not its parents: a project folder that went away
+                                                        # must not come back empty
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(dict(pos=self.pos, items=self.items), ensure_ascii=False))
             tmp.replace(self.path)

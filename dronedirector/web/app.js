@@ -49,6 +49,8 @@ let diskTm = null;
 function setDisk(d) {
   S.disk = d || null;
   $("#diskline").hidden = !d;
+  $("#diskline").classList.toggle("offline", !!(d && d.offline));
+  $("#btnFind").hidden = !(d && S.pid);
   if (d) $("#disktext").textContent = tilde(d.message);
   clearTimeout(diskTm);
   if (d) diskTm = setTimeout(() => refresh(true), 10000);
@@ -60,6 +62,8 @@ async function refresh(quiet) {
   }
 }
 function setPayload(p) {
+  S.pid = p.pid; setMoving(p.moving);
+  if (!p.plan) { S.plan = null; setDisk(null); showStart(true); return; }     // it went to cold storage
   S.plan = p.plan; S.meta = p.meta; S.proxyErrors = p.proxy_errors || {};
   setDisk(p.disk);
   if (p.resolve) S.resolve = p.resolve;
@@ -687,7 +691,8 @@ function setJob(job) {
   S.job = job;
   const line = $("#jobline");
   const running = !!(job && job.running);
-  $("#btnExport").disabled = $("#btnScan").disabled = $("#btnDavinci").disabled = running;
+  const off = !!(S.disk && S.disk.offline);          // these read the footage
+  for (const id of ["#btnExport", "#btnScan", "#btnReanalyze", "#btnDavinci", "#optSub"]) $(id).disabled = running || off;
   if (!job) { line.hidden = true; return; }
   line.hidden = false;
   const bar = $("#jobbar");
@@ -786,7 +791,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=17")).text();
+    box.innerHTML = await (await fetch("/help.html?v=18")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -813,27 +818,177 @@ function showStart(on) {
   if (on) { closeHelp(); video.pause(); renderStart(); }
 }
 const fmtDate = (t) => new Date(t * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
-function renderStart() {
-  const box = $("#recent"); box.innerHTML = "";
-  const list = S.recent || [];
-  $("#recentTitle").hidden = !list.length;
-  for (const r of list) {
-    const info = !r.exists ? "folder not found, or its disk is not reachable" : `${r.clips} clip${r.clips === 1 ? "" : "s"}${r.plan ? " · has a plan" : ""} · opened ${fmtDate(r.opened)}`;
-    box.append(h("div", { class: `recent ${r.exists ? "" : "gone"}`, title: r.folder, onclick: () => r.exists && openFolder(r.folder) },
-      h("div", { class: "rname" }, h("b", {}, r.name), h("small", {}, tilde(r.folder)), h("small", {}, info)),
-      h("button", { class: "small", title: "Remove from the list", onclick: async (ev) => {
-        ev.stopPropagation();
-        S.recent = (await api("/api/recent/remove", { folder: r.folder })).recent; renderStart();
-      } }, "×")));
+const fmtGB = (n) => n >= 1e8 ? `${(n / 1e9).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1e6))} MB`;
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+async function loadProjects() {
+  try {
+    setLib(await api("/api/projects"));
+    if (S.lib.cold.on) setLib(await api("/api/cold/look", {}));     // projects put there by hand or by another computer
+  } catch (e) { toast(e.message); }
+}
+function setLib(lib) { S.lib = lib; setMoving(lib.moving); renderProjects(); }
+const NEWER = { here: "changed here since", cold: "newer in cold storage", both: "changed in both places" };
+function projectRow(r) {
+  const m = S.moving && S.moving.id === r.id ? S.moving : null, run = m && m.running, cold = S.lib.cold.on;
+  const can = r.where !== "offline" || r.kept;
+  const info = [r.clips === null ? null : plural(r.clips, "clip"), r.bytes ? fmtGB(r.bytes) : null,
+    r.opened ? `opened ${fmtDate(r.opened)}` : null].filter(Boolean).join(" · ");
+  const badge = r.where === "cold" ? h("span", { class: "badge cold" }, "In cold storage")
+    : r.where === "offline" ? h("span", { class: "badge away" }, r.only_cold ? "In cold storage, offline" : "Offline")
+    : r.stored ? h("span", { class: "badge cold" }, `Copy in cold storage${r.newer ? `: ${NEWER[r.newer]}` : ""}`) : null;
+  const btn = (text, title, fn, cls = "small") => h("button", { class: cls, title, onclick: (ev) => { ev.stopPropagation(); fn(); } }, text);
+  const b = [];
+  if (!run && !r.transfer) {
+    if (r.where === "here" && cold) b.push(btn("Move to cold storage", `Copy to ${S.lib.cold.path}, check the copy, then delete the one here`, () => askMove(r, "out")));
+    if (r.where === "here" && (r.newer === "cold" || r.newer === "both")) b.push(btn("Get newer version", "Bring the changes made in cold storage here", () => askMove(r, "back")));
+    if (r.where === "cold") b.push(btn("Take back", "Copy to this computer; the copy in cold storage stays", () => askMove(r, "back")));
+    if (r.where === "offline") b.push(btn("Find media…", "Show where the project is now", () => findMedia(r.id)));
+    if (r.where !== "cold" && r.id !== S.lib.open) b.push(btn("×", "Remove from the list", () => removeProject(r)));
   }
+  let line = null;
+  if (run) line = h("div", { class: "pmove" }, h("progress", { max: m.total || 1, value: m.total ? m.done : null }), h("span", {}, moveText(m)),
+    m.phase === "copy" ? btn("Stop", "Stop; Resume goes on from the same place", () => moveCall("/api/cold/stop", {})) : null);
+  else if (r.transfer) {
+    const way = r.transfer.way === "out" ? "Moving to cold storage" : "Taking back";
+    line = h("div", { class: "pmove bad" }, h("span", {}, tilde(m && m.error ? `${way}: ${m.error}` : `${way} is not finished.`)),
+      btn("Resume", "Go on from the same place", () => moveCall("/api/cold/move", { id: r.id }), "small primary"),
+      r.transfer.phase === "copy" ? btn("Cancel", "Delete what was copied so far; the project stays where it was", () => cancelMove(r)) : null);
+  } else if (m && m.finished_text) line = h("div", { class: "pmove" }, h("span", {}, tilde(m.finished_text)));
+  return h("div", { class: `project ${can ? "" : "gone"}`, title: r.path, onclick: () => can && !run && openFolder(null, r.id) },
+    h("div", { class: "rname" }, h("b", {}, r.name, badge), h("small", {}, tilde(r.path)), h("small", {}, info
+      + (r.where === "offline" ? (r.kept ? " · can be reviewed offline" : " · not found, or its disk is not reachable") : ""))),
+    h("div", { class: "pbtn" }, b), line);
+}
+function renderProjects() {
+  if (!S.lib) return;
+  $("#projectsTitle").hidden = !S.lib.projects.length;
+  $("#projects").replaceChildren(...S.lib.projects.map(projectRow));
+  $("#coldHint").hidden = S.lib.cold.on || !S.lib.projects.length;
+  $("#optCold").checked = S.lib.cold.on; $("#optKeep").checked = S.lib.cold.keep_player;
+  $("#coldPath").textContent = S.lib.cold.path ? tilde(S.lib.cold.path) : "no folder yet";
+}
+
+// --- cold storage --------------------------------------------------------------
+function moveText(m) {
+  if (m.phase === "clean") return m.status;
+  const half = m.total ? Math.round(100 * m.done / m.total) : 0;          // each byte is copied, then read back
+  const left = m.eta === null || m.eta === undefined ? "" : ` · ${m.eta < 60 ? "less than a minute" : `${Math.round(m.eta / 60)} min`} left`;
+  const wait = /not reachable/.test(m.status) ? ` · ${m.status}` : "";
+  return tilde(`${m.way === "out" ? "Moving to cold storage" : "Taking back"}: ${half} % of ${fmtGB(m.total / 2)}`
+    + (m.speed ? ` · ${Math.round(m.speed / 2e6)} MB/s` : "") + (wait || left));
+}
+let moveTm = null;
+function setMoving(m) {
+  const was = S.moving;
+  if (m && !m.running && !m.error) m.finished_text = m.status;
+  S.moving = m || null;
+  const run = !!(m && m.running);
+  $("#moveline").hidden = !run;
+  if (run) $("#moveline").textContent = `${m.name}: ${moveText(m)}`;
+  clearTimeout(moveTm);
+  if (run) moveTm = setTimeout(async () => {
+    try { setMoving(await api("/api/cold/job")); } catch (e) { setMoving(S.moving); }
+    if (!$("#start").hidden) renderProjects();
+  }, 1000);
+  else if (was && was.running) {
+    if (m && !$("#start").hidden) loadProjects(); else if (m) toast(tilde(m.error || m.status));
+  }
+}
+async function moveCall(path, body) {
+  try { setLib(await api(path, body)); return true; } catch (e) { toast(e.message); return false; }
+}
+async function askMove(r, way) {
+  const d = $("#coldDlg"), out = way === "out", ok = $("#cdOk");
+  let name, seq = 0;
+  const check = async () => {
+    const my = ++seq;
+    ok.disabled = true; $("#cdWarn").hidden = true;
+    try {
+      const c = await api("/api/cold/check", { id: r.id, way, name });
+      if (my !== seq) return;
+      $("#cdFrom").textContent = tilde(c.src); $("#cdTo").textContent = tilde(c.dst);
+      if (name === undefined) $("#cdName").value = c.dst.split("/").pop();
+      $("#cdSize").textContent = `${plural(c.files, "file")}, ${fmtGB(c.bytes)}` + (c.todo < c.bytes ? ` (${c.todo ? fmtGB(c.todo) : "nothing"} to copy, the rest is there already)` : "")
+        + ` · ${fmtGB(c.free)} free there`;
+      const warn = [];
+      if (!c.enough) warn.push("Not enough space there.");
+      if (out && c.others) warn.push(`The folder also has ${plural(c.others, "file")} that ${c.others === 1 ? "is" : "are"} not from the drone or DroneDirector. `
+        + `${c.others === 1 ? "It moves" : "They move"} too: ${c.other.slice(0, 3).join(", ")}${c.others > 3 ? "…" : ""}`);
+      if (c.links.length) warn.push(`Links are not copied: ${c.links.slice(0, 3).join(", ")}.`);
+      $("#cdWarn").textContent = warn.join(" "); $("#cdWarn").hidden = !warn.length;
+      ok.disabled = !c.enough;
+    } catch (e) { if (my === seq) { $("#cdWarn").textContent = tilde(e.message); $("#cdWarn").hidden = false; } }
+  };
+  $("#cdTitle").textContent = out ? `Move ${r.name} to cold storage?` : r.where === "here" ? `Get the newer version of ${r.name}?` : `Take ${r.name} back?`;
+  $("#cdText").textContent = out
+    ? "Every file is copied, read back and compared. Only when all of them are the same, the copy on this computer is deleted (not to the Trash). You can stop and resume at any time."
+    : "Every file is copied, read back and compared. The copy in cold storage stays. Move the project again later and only what changed is copied; the newer version wins.";
+  ok.textContent = out ? "Move" : r.where === "here" ? "Get it" : "Take back";
+  $("#cdNameRow").hidden = !out || r.stored; $("#cdPick").hidden = out || r.where === "here";
+  $("#cdFrom").textContent = $("#cdTo").textContent = ""; $("#cdSize").textContent = "Counting…";
+  let tm = null;
+  $("#cdName").oninput = () => { clearTimeout(tm); ok.disabled = true; tm = setTimeout(() => { name = $("#cdName").value; check(); }, 300); };
+  $("#cdPick").onclick = async () => {
+    try {
+      const p = await api("/api/pick", {});
+      if (p.folder) { name = `${p.folder.replace(/\/$/, "")}/${r.name}`; check(); }
+    } catch (e) { toast(e.message); }
+  };
+  $("#cdCancel").onclick = () => d.close();
+  ok.onclick = async () => { d.close(); await moveCall("/api/cold/move", { id: r.id, way, name }); };
+  d.showModal(); check();
+}
+async function cancelMove(r) {
+  if (await confirmDlg("Cancel this transfer?", "What was copied so far is deleted. The project stays where it was.", "Cancel transfer"))
+    moveCall("/api/cold/cancel", { id: r.id });
+}
+async function removeProject(r) {
+  if (r.where === "offline" && r.kept && !await confirmDlg(`Remove ${r.name} from the list?`,
+    "Its footage is away now. The copy kept here for offline work is deleted, with any changes that are not in the project folder yet. The folder itself is not touched.", "Remove")) return;
+  moveCall("/api/projects/remove", { id: r.id });
+}
+async function findMedia(id) {
+  try {
+    const p = await api("/api/pick", {});
+    if (!p.folder) return;
+    $("#startMsg").textContent = `Looking in ${tilde(p.folder)}…`;
+    let d = await api("/api/find", { id, folder: p.folder });
+    if (d.partial) {
+      const x = d.partial;
+      $("#startMsg").textContent = "";
+      if (!await confirmDlg("Only some of the clips are there", `${tilde(x.folder)} has ${x.found} of ${x.of} clips. Missing: ${x.missing.join(", ")}${x.of - x.found > x.missing.length ? "…" : ""}`, "Use this folder")) return;
+      d = await api("/api/find", { id, folder: x.folder, accept: true });
+    }
+    location.reload();
+  } catch (e) { $("#startMsg").textContent = ""; toast(tilde(e.message)); }
+}
+async function setCold(update) {
+  if (!await moveCall("/api/cold", update)) renderProjects();
+}
+async function pickCold() {
+  try { const p = await api("/api/pick", {}); if (p.folder) await setCold({ path: p.folder, on: true }); else renderProjects(); } catch (e) { toast(e.message); }
+}
+function bindCold() {
+  $("#optCold").onchange = (ev) => ev.target.checked && !S.lib.cold.path ? pickCold() : setCold({ on: ev.target.checked });
+  $("#optKeep").onchange = (ev) => setCold({ keep_player: ev.target.checked });
+  $("#coldPick").onclick = pickCold;
+  $("#coldSetup").onclick = (ev) => { ev.preventDefault(); openSettings(); };
+  $("#btnSettings2").onclick = openSettings;
+  $("#btnFind").onclick = () => findMedia(S.pid);
+  $("#moveline").onclick = () => showStart(true);
+}
+
+function renderStart() {
+  loadProjects();
+  renderProjects();
   renderShare();
   const back = $("#btnBack");
   back.hidden = !S.plan;
   if (S.plan) back.textContent = `← Back to ${S.plan.folder.split("/").pop()}`;
 }
-async function openFolder(folder) {
-  $("#startMsg").textContent = `Opening ${folder}…`;
-  try { await api("/api/open", { folder }); location.reload(); }
+async function openFolder(folder, id) {
+  $("#startMsg").textContent = "Opening…";
+  try { await api("/api/open", { folder, id }); location.reload(); }
   catch (e) { $("#startMsg").textContent = ""; toast(e.message); }
 }
 async function pickFolder() {
@@ -875,6 +1030,7 @@ async function pollUpdate() {        // the check runs in the background when th
   }
 }
 function openSettings() {                 // the same options as on the start screen, in a dialog
+  if (!S.lib) loadProjects();
   $("#settingsBody").append($("#share"));
   renderShare();
   $("#settings").showModal();
@@ -936,8 +1092,8 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.recent = p.recent; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
-  bindStart(); bindShare(); renderShare(); renderUpdate(); pollUpdate();
+  S.plan = p.plan; S.meta = p.meta; S.pid = p.pid; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
+  bindStart(); bindShare(); bindCold(); setMoving(p.moving); renderShare(); renderUpdate(); pollUpdate();
   if (!S.plan) { showStart(true); return; }
   S.proxyErrors = p.proxy_errors || {}; setDisk(p.disk);
   buildParams(); renderLegend(); render(); setJob(p.job);
