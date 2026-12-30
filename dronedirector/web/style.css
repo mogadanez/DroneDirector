@@ -266,3 +266,10 @@ table.dv label { margin-left: 0; }
 .warn { color: #f0a08f; }
 #moveline { cursor: pointer; }
 #diskline span { flex: 0 1 auto; } #diskline button { flex: none; white-space: nowrap; }
+.disk { flex: none; display: inline-flex; color: #9fb4c6; }
+.disk svg { width: 26px; height: 26px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.disk.card { color: #e6bd62; } .disk.network { color: #7fb7e3; }
+.disk.off { color: var(--muted); } .disk .slash { stroke: #e0735c; stroke-width: 1.8; }
+#folder .disk, .coldpath .disk { vertical-align: -4px; margin-right: 6px; }
+#folder .disk svg, .coldpath .disk svg { width: 18px; height: 18px; }
+#toast.info { background: var(--panel2); color: var(--text); border: 1px solid var(--line); }

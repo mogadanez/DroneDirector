@@ -8,6 +8,8 @@ can be moved or copied as one thing. Known by folder_id in the plan, not by its 
                                 folder   where the project is on this computer (null: in cold storage only)
                                 home     where it was before it went to cold storage
                                 cold     its folder in cold storage, or null
+                                disk, cold_disk   the disks of the two, {kind, name, mount} (volumes.py), as
+                                         they were when last seen: said about a disk that is not connected
                                 cold_edited   "edited" of the plan there, when last looked at}]
 <support>/projects/<id>/      copy for work without the footage: dronedirector.json, history.json,
                               segments.csv, cache/, proxy/, _preview/ (hard links on the same disk);
@@ -27,7 +29,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import disk, versions
+from . import disk, versions, volumes
 from .project import PLAN_NAME, Project, empty_edits, is_clip
 from .recent import count_clips, support_dir
 
@@ -145,6 +147,8 @@ def settings(on=None, path=None, keep_player=None):
                 raise RuntimeError(f"{p} is inside the project {name(inside)}")
             if not os.access(p, os.W_OK):
                 raise RuntimeError(f"no permission to write to {p}")
+            if d["cold"]["path"] != str(p):
+                d["cold"].pop("disk", None)
             d["cold"]["path"] = str(p)
         if on is not None:
             if on and not d["cold"]["path"]:
@@ -572,10 +576,47 @@ def look_in_cold():
 
 
 # --- for the page ------------------------------------------------------------------------
+def where_is(e, here, away, mounts=None):
+    """The disk of a project, where it is now or was last time (volumes.place)."""
+    side = "disk" if here or (e["folder"] and not away) else "cold_disk"
+    return dict(volumes.place(e["folder"] if side == "disk" else e["cold"], here or away, e.get(side), mounts), side=side)
+
+
+def remember_disks(out):
+    """Keep what is known about the disks for the time when they are not connected."""
+    with _lock:
+        d, changed = load(), False
+        for r in out:
+            side, now = r["disk"].pop("side"), {k: r["disk"][k] for k in ("kind", "name", "mount")}
+            e = next((e for e in d["projects"] if e["id"] == r["id"]), None)
+            if e and r["where"] != "offline" and now["kind"] and e.get(side) != now:
+                e[side], changed = now, True
+        if changed:
+            _save(d)
+
+
+def remember_cold(at):
+    """The same for the disk of cold storage."""
+    now = {k: at[k] for k in ("kind", "name", "mount")}
+    with _lock:
+        d = load()
+        if at["connected"] and now["kind"] and d["cold"].get("disk") != now:
+            d["cold"]["disk"] = now
+            _save(d)
+
+
+def on_cards():
+    """Memory cards that are connected, with the folders of clips that are not projects yet."""
+    known = load()["projects"]
+    return [dict(c, folders=[f for f in c["folders"]
+                             if not any(f["folder"] in (e["folder"], e["cold"]) and holds(e, f["folder"]) for e in known)])
+            for c in volumes.cards()]
+
+
 def rows():
     """The projects for the start screen, last opened first."""
     from . import cold
-    d = load()
+    d, mounts = load(), volumes.table()
     ends = time.time() + disk.PROBE
 
     def look(e):
@@ -593,9 +634,11 @@ def rows():
         return dict(id=e["id"], name=name(e), opened=e["opened"], bytes=e["bytes"],
                     clips=n if ok and n is not None else e["clips"], where=where,
                     path=e["folder"] if here else e["cold"] if away else (e["folder"] or e["cold"]),
+                    disk=where_is(e, here, away, mounts),
                     cold=e["cold"], stored=bool(e["cold"]), only_cold=not e["folder"], newer=newer,
                     kept=(k / PLAN_NAME).exists(), player=(k / "proxy").is_dir(),
                     transfer=cold.pending(e["id"]))
     with ThreadPoolExecutor(12) as ex:
         out = list(ex.map(look, d["projects"]))
+    remember_disks(out)
     return sorted(out, key=lambda r: -r["opened"])

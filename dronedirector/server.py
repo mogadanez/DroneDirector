@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from . import (analyze, cold, disk, export, ffbin, flight, jobs, library, recent, resolve, segment,
-               telemetry, updates)
+               telemetry, updates, volumes)
 from .project import EXPORT_DEFAULTS, PLAN_NAME, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -34,6 +34,7 @@ class App:
         self.pid = None             # id of the open project in the list (library.py)
         self.moving = None          # cold.Transfer, also when it is finished
         self.lock = threading.RLock()
+        self.watch = volumes.Watch()    # disks that come and go; started by the page server
 
     def meta(self):
         pr = self.project
@@ -57,20 +58,45 @@ class App:
         return pr
 
     def projects(self):
-        lib = library.load()
-        return dict(projects=library.rows(), cold=dict(lib["cold"], keep_player=lib["keep_player"]),
+        rows, lib = library.rows(), library.load()
+        path, at = lib["cold"]["path"], None
+        if path:
+            at = volumes.place(path, disk.reachable(path), lib["cold"].get("disk"))
+            library.remember_cold(at)
+        return dict(projects=rows, cold=dict(lib["cold"], keep_player=lib["keep_player"], disk=at),
                     moving=self.moving.state() if self.moving else None, open=self.pid)
 
     def payload(self, plan=None):
         self.follow()
         pr = self.project
+        at = self.place()
         return dict(plan=(plan if plan and plan is pr.plan else pr.current()) if pr else None, pid=self.pid,
-                    moving=self.moving.state() if self.moving else None,
-                    disk=pr.disk_state() if pr else None,
+                    moving=self.moving.state() if self.moving else None, place=at,
+                    disk=self.disk_state(at) if pr else None,
                     proxy_errors=pr.proxy_errors if pr else {},
                     history=pr.history.view() if pr else None, resolve=resolve.state(), meta=self.meta(),
                     job=self.job.state() if self.job else None,
                     telemetry=telemetry.state(), update=updates.state())
+
+    def place(self):
+        """The disk of the open project (volumes.place)."""
+        pr, e = self.project, library.entry(self.pid) if self.pid else None
+        if not pr:
+            return None
+        if not e:
+            return volumes.place(pr.folder, not pr.offline)
+        in_cold = str(pr.folder) == e["cold"]
+        return library.where_is(e, not pr.offline and not in_cold, not pr.offline and in_cold)
+
+    def disk_state(self, at):
+        pr = self.project
+        if not pr.offline:
+            return pr.disk_state()
+        what = f"{volumes.LABELS.get(at['kind'], 'disk')} {at['name']}".strip()
+        return dict(offline=True, connected=at["connected"], message=(
+            f"Offline: the project is not in {pr.folder} any more. Was it moved or renamed? Press Find media." if at["connected"]
+            else f"Offline: the {what} is not connected.")
+            + " You can review and edit; export and analysis need the footage.")
 
     def busy(self):
         return bool(self.job and self.job.running)
@@ -394,6 +420,11 @@ def make_handler(app):
                     return self.file(WEB / p[1:])
                 if p == "/api/plan":
                     return self.send(200, app.payload())
+                if p == "/api/disks":        # answers when a disk is connected or disconnected
+                    since = re.search(r"since=(\d+)", self.path)
+                    return self.send(200, app.watch.wait(int(since.group(1)) if since else None))
+                if p == "/api/cards":
+                    return self.send(200, library.on_cards())
                 if p == "/api/projects":
                     return self.send(200, app.projects())
                 if p == "/api/cold/job":
@@ -534,6 +565,7 @@ def make_server(app, port=8765):
 
 def serve(project, port=8765, open_browser=True):
     app = App()
+    app.watch.start()
     telemetry.start(gui=False)
     updates.start()
     if project and project.plan_path == project.folder / PLAN_NAME:

@@ -28,8 +28,8 @@ function short(stem) {
   const m = stem.match(/_(\d{8})(\d{6})_(\d{4})/);
   return m ? { num: m[3], time: `${m[2].slice(0, 2)}:${m[2].slice(2, 4)}:${m[2].slice(4)}` } : { num: stem, time: "" };
 }
-function toast(msg) {
-  const t = $("#toast"); t.textContent = msg; t.hidden = false;
+function toast(msg, info) {
+  const t = $("#toast"); t.textContent = msg; t.hidden = false; t.classList.toggle("info", !!info);
   clearTimeout(toast.tm); toast.tm = setTimeout(() => (t.hidden = true), 5000);
 }
 
@@ -62,7 +62,7 @@ async function refresh(quiet) {
   }
 }
 function setPayload(p) {
-  S.pid = p.pid; setMoving(p.moving);
+  S.pid = p.pid; S.place = p.place; setMoving(p.moving);
   if (!p.plan) { S.plan = null; setDisk(null); showStart(true); return; }     // it went to cold storage
   S.plan = p.plan; S.meta = p.meta; S.proxyErrors = p.proxy_errors || {};
   setDisk(p.disk);
@@ -197,7 +197,7 @@ function buildParams() {
 }
 function renderHeader() {
   const p = S.plan, s = p.summary;
-  $("#folder").textContent = tilde(p.folder);
+  $("#folder").replaceChildren(...(S.place ? [diskIcon(S.place)] : []), tilde(p.folder));
   $("#summary").innerHTML = `<b>${s.clips}</b> clips · <b>${s.pieces}</b> pieces · <b>${fmtDur(s.seconds)}</b> of video · ${s.exported} exported · ${s.markers} markers`;
   let changed = 0;
   for (const k of Object.keys(S.meta.params)) {
@@ -791,7 +791,7 @@ function fillHelpParams() {
 async function openHelp() {
   const box = $("#help");
   if (!helpLoaded) {
-    box.innerHTML = await (await fetch("/help.html?v=18")).text();
+    box.innerHTML = await (await fetch("/help.html?v=19")).text();
     $("#helpClose").onclick = closeHelp;
     const fb = $("#btnFeedback");
     if (fb) { fb.hidden = !(S.tele && S.tele.available.feedback); fb.onclick = openFeedback; }
@@ -827,6 +827,51 @@ async function loadProjects() {
   } catch (e) { toast(e.message); }
 }
 function setLib(lib) { S.lib = lib; setMoving(lib.moving); renderProjects(); }
+// --- disks: what a project is on, and what comes and goes ----------------------
+const DISKS = {
+  internal: ["This computer", '<rect x="4.5" y="5" width="15" height="10" rx="1.5"/><path d="M2.5 18.5h19"/>'],
+  card: ["SD card", '<path d="M6 3.5h8.5L18.5 8v11a1.5 1.5 0 0 1-1.5 1.5H7A1.5 1.5 0 0 1 5.5 19V4z"/><path d="M9 7v3M12 7v3M15 8.5V10"/>'],
+  external: ["External disk", '<rect x="5.5" y="3" width="13" height="18" rx="2"/><path d="M9 17.5h3"/><circle cx="15.3" cy="17.5" r=".6"/>'],
+  network: ["Network disk", '<rect x="4" y="3.5" width="16" height="6" rx="1.3"/><path d="M7 6.5h4M12 9.5V16M4 18.5h5.5M14.5 18.5H20"/><circle cx="12" cy="18.5" r="2.3"/>'],
+  image: ["Disk image", '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.3"/>'],
+  unknown: ["Disk", '<rect x="3.5" y="7" width="17" height="10" rx="2"/><path d="M7 13.5h4"/><circle cx="16.8" cy="13.5" r=".6"/>'],
+};
+const diskName = (d) => `${DISKS[d.kind || "unknown"][0]}${d.name ? ` ${d.name}` : ""}`;
+function diskIcon(d) {
+  const text = diskName(d) + (d.connected ? "" : ": not connected");
+  const el = h("span", { class: `disk ${d.kind || "unknown"} ${d.connected ? "" : "off"}`, title: text, role: "img", "aria-label": text });
+  el.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${DISKS[d.kind || "unknown"][1]}${d.connected ? "" : '<path class="slash" d="M3.5 20.5l17-17"/>'}</svg>`;
+  return el;
+}
+async function loadCards() {
+  try { S.cards = await api("/api/cards"); renderCards(); } catch (e) { /* the list works without it */ }
+}
+function renderCards() {
+  $("#cards").replaceChildren(...(S.cards || []).filter((c) => c.folders.length).map((c) => h("div", {},
+    h("h3", {}, `New on ${diskName(c)}`),
+    c.folders.map((f) => h("div", { class: "project", title: f.folder, onclick: () => openFolder(f.folder) },
+      diskIcon({ ...c, connected: true }),
+      h("div", { class: "rname" }, h("b", {}, f.folder.split("/").pop()), h("small", {}, f.folder),
+        h("small", {}, `${plural(f.clips, "clip")} · newest ${fmtDate(f.time)}`)),
+      h("div", { class: "pbtn" }, h("button", { class: "small primary" }, "Open")))))));
+}
+async function watchDisks() {
+  for (let since = null; ;) {
+    try {
+      const r = await api("/api/disks" + (since === null ? "" : `?since=${since}`));
+      since = r.serial;
+      // a network disk the system lets go when nobody uses it: looking there would only connect it again
+      const real = r.changes.filter((c) => !(c.auto && !c.connected));
+      const said = r.changes.filter((c) => !c.auto);
+      if (said.length) toast(said.map((c) => `${diskName(c)} ${c.connected ? "connected" : "disconnected"}`).join(", "), true);
+      if (real.length) {
+        if (!$("#start").hidden) { loadProjects(); loadCards(); }
+        if (S.plan) refresh(true);
+      }
+    } catch (e) { await new Promise((ok) => setTimeout(ok, 3000)); }     // the app was closed, or is starting again
+  }
+}
+
 const NEWER = { here: "changed here since", cold: "newer in cold storage", both: "changed in both places" };
 function projectRow(r) {
   const m = S.moving && S.moving.id === r.id ? S.moving : null, run = m && m.running, cold = S.lib.cold.on;
@@ -834,12 +879,17 @@ function projectRow(r) {
   const info = [r.clips === null ? null : plural(r.clips, "clip"), r.bytes ? fmtGB(r.bytes) : null,
     r.opened ? `opened ${fmtDate(r.opened)}` : null].filter(Boolean).join(" · ");
   const badge = r.where === "cold" ? h("span", { class: "badge cold" }, "In cold storage")
-    : r.where === "offline" ? h("span", { class: "badge away" }, r.only_cold ? "In cold storage, offline" : "Offline")
+    : r.where === "offline" ? [r.only_cold ? h("span", { class: "badge cold" }, "In cold storage") : null,
+      h("span", { class: "badge away" }, r.disk.connected ? "Not found" : "Disconnected")]
     : r.stored ? h("span", { class: "badge cold" }, `Copy in cold storage${r.newer ? `: ${NEWER[r.newer]}` : ""}`) : null;
   const btn = (text, title, fn, cls = "small") => h("button", { class: cls, title, onclick: (ev) => { ev.stopPropagation(); fn(); } }, text);
   const b = [];
   if (!run && !r.transfer) {
-    if (r.where === "here" && cold) b.push(btn("Move to cold storage", `Copy to ${S.lib.cold.path}, check the copy, then delete the one here`, () => askMove(r, "out")));
+    if (r.where === "here" && cold) {
+      const at = S.lib.cold.disk, off = at && !at.connected, move = btn("Move to cold storage", off ? `${diskName(at)} is not connected`
+        : `Copy to ${S.lib.cold.path}, check the copy, then delete the one here`, () => askMove(r, "out"));
+      move.disabled = off; b.push(move);
+    }
     if (r.where === "here" && (r.newer === "cold" || r.newer === "both")) b.push(btn("Get newer version", "Bring the changes made in cold storage here", () => askMove(r, "back")));
     if (r.where === "cold") b.push(btn("Take back", "Copy to this computer; the copy in cold storage stays", () => askMove(r, "back")));
     if (r.where === "offline") b.push(btn("Find media…", "Show where the project is now", () => findMedia(r.id)));
@@ -855,8 +905,10 @@ function projectRow(r) {
       r.transfer.phase === "copy" ? btn("Cancel", "Delete what was copied so far; the project stays where it was", () => cancelMove(r)) : null);
   } else if (m && m.finished_text) line = h("div", { class: "pmove" }, h("span", {}, tilde(m.finished_text)));
   return h("div", { class: `project ${can ? "" : "gone"}`, title: r.path, onclick: () => can && !run && openFolder(null, r.id) },
+    diskIcon(r.disk),
     h("div", { class: "rname" }, h("b", {}, r.name, badge), h("small", {}, tilde(r.path)), h("small", {}, info
-      + (r.where === "offline" ? (r.kept ? " · can be reviewed offline" : " · not found, or its disk is not reachable") : ""))),
+      + (r.where === "offline" ? (r.disk.connected ? " · moved or renamed?" : ` · connect ${diskName(r.disk).replace(/^[A-Z](?=[a-z])/, (x) => x.toLowerCase())}`)
+        + (r.kept ? " · can be reviewed offline" : "") : ""))),
     h("div", { class: "pbtn" }, b), line);
 }
 function renderProjects() {
@@ -866,6 +918,7 @@ function renderProjects() {
   $("#coldHint").hidden = S.lib.cold.on || !S.lib.projects.length;
   $("#optCold").checked = S.lib.cold.on; $("#optKeep").checked = S.lib.cold.keep_player;
   $("#coldPath").textContent = S.lib.cold.path ? tilde(S.lib.cold.path) : "no folder yet";
+  $("#coldDisk").replaceChildren(...(S.lib.cold.disk ? [diskIcon(S.lib.cold.disk)] : []));
 }
 
 // --- cold storage --------------------------------------------------------------
@@ -979,8 +1032,8 @@ function bindCold() {
 }
 
 function renderStart() {
-  loadProjects();
-  renderProjects();
+  loadProjects(); loadCards();
+  renderProjects(); renderCards();
   renderShare();
   const back = $("#btnBack");
   back.hidden = !S.plan;
@@ -1092,8 +1145,8 @@ addEventListener("unhandledrejection", (ev) => reportError(ev.reason && ev.reaso
 
 async function init() {
   const p = await api("/api/plan");
-  S.plan = p.plan; S.meta = p.meta; S.pid = p.pid; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
-  bindStart(); bindShare(); bindCold(); setMoving(p.moving); renderShare(); renderUpdate(); pollUpdate();
+  S.plan = p.plan; S.meta = p.meta; S.pid = p.pid; S.place = p.place; S.tele = p.telemetry; S.update = p.update; S.hist = p.history; S.resolve = p.resolve;
+  bindStart(); bindShare(); bindCold(); setMoving(p.moving); renderShare(); renderUpdate(); pollUpdate(); watchDisks();
   if (!S.plan) { showStart(true); return; }
   S.proxyErrors = p.proxy_errors || {}; setDisk(p.disk);
   buildParams(); renderLegend(); render(); setJob(p.job);

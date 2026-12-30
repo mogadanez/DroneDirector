@@ -32,6 +32,11 @@ app = BUNDLE(
         "CFBundleName": "DroneDirector", "CFBundleDisplayName": "DroneDirector",
         "CFBundleShortVersionString": VERSION, "CFBundleVersion": VERSION,
         "LSMinimumSystemVersion": "12.0", "NSHighResolutionCapable": True,
+        # what macOS shows when it asks for access to these disks
+        "NSRemovableVolumesUsageDescription":
+            "DroneDirector reads clips from SD cards and external disks, and keeps projects on the disks you choose.",
+        "NSNetworkVolumesUsageDescription":
+            "DroneDirector reads clips from network disks, and keeps projects on the disks you choose.",
         "LSApplicationCategoryType": "public.app-category.video",
         "NSHumanReadableCopyright": "DroneDirector. ffmpeg is LGPL (see Resources/licenses).",
     },

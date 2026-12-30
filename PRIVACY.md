@@ -56,6 +56,10 @@ versions of the clips) are kept on this computer in `~/Library/Application Suppo
 anywhere. Removing a project from the list deletes its copy there. Cold storage is a folder you pick: the app copies
 projects only to it and back.
 
+To show what each project is on, the app looks at the list of connected disks and asks macOS for their kind. On SD
+cards it looks for clips in the top folder and in `DCIM`, to offer them. The kind and name of a disk are kept in the
+list of projects and are not sent anywhere. macOS may ask you to allow access to such a disk.
+
 ## New-version check
 
 Once a day the app asks GitHub (`api.github.com`) for the latest DroneDirector release and shows a link when

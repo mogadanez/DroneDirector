@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>DroneDirector</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<link rel="stylesheet" href="/style.css?v=18">
+<link rel="stylesheet" href="/style.css?v=19">
 </head>
 <body>
 <section id="start" hidden>
@@ -21,6 +21,7 @@
     </div>
     <form id="pathForm" class="pathform"><input id="pathInput" placeholder="or paste a folder path" spellcheck="false"><button>Open</button></form>
     <p id="startMsg" class="muted"></p>
+    <div id="cards"></div>
     <h3 id="projectsTitle">Projects</h3>
     <div id="projects"></div>
     <p id="coldHint" class="muted small-note" hidden>Done with a project? <a href="#" id="coldSetup">Set up cold storage</a>
@@ -139,7 +140,7 @@
     <small>A big or slow disk (NAS, USB drive) for finished projects. The list of projects gets the buttons
       <b>Move to cold storage</b> and <b>Take back</b>. Every copy is read back and compared before anything is deleted
       here.</small>
-    <div class="coldpath"><code id="coldPath">no folder yet</code> <button id="coldPick" class="small">Choose…</button></div></div></div>
+    <div class="coldpath"><span id="coldDisk"></span><code id="coldPath">no folder yet</code> <button id="coldPick" class="small">Choose…</button></div></div></div>
   <label class="opt"><input type="checkbox" id="optKeep">
     <span><b>Keep player copies on this computer</b>
     <small>Lets you review and edit a project while its disk is away or it is in cold storage. Takes about 3 % of the
@@ -182,6 +183,6 @@
   <div id="sampleBody"></div>
 </dialog>
 <div id="toast" hidden></div>
-<script src="/app.js?v=22"></script>
+<script src="/app.js?v=23"></script>
 </body>
 </html>

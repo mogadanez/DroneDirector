@@ -106,6 +106,12 @@ only analysis and export wait for the footage. The changes go to the folder when
 plan, the analysis and the player copies on this computer (about 3 % of the footage size; no extra space while the
 project is on the same disk; can be turned off in Settings).
 
+**Disks.** An icon shows what each project is on: this computer, an SD card, an external or a network disk. When that
+disk is not in the system the project says **Disconnected** (and **Not found** when the disk is there but the folder is
+not). The app notices within a second or two when a disk is connected or disconnected: an open project goes offline
+and comes back by itself, and the clips on an SD card that are not a project yet are offered on the start screen (macOS
+only).
+
 **Find media.** If you moved or renamed a folder, press **Find media…** and pick the new place, or any folder above it:
 the project is looked for four folders deep, by its id or by the names and sizes of its clips.
 

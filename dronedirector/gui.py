@@ -41,6 +41,7 @@ def main(argv=None):
     print(f"ffmpeg: {ffbin.FFMPEG}", flush=True)
     folder = next((a for a in argv if not a.startswith("-")), None)
     app = App(gui=True)
+    app.watch.start()
     telemetry.start(gui=True)
     updates.start()
     httpd = make_server(app, 0)
