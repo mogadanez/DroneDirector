@@ -5,6 +5,7 @@
 <folder>/.dronedirector/cache/      camera motion (npz)
 <folder>/.dronedirector/proxy/      light copies for the page player
 <folder>/.dronedirector/luts/       display LUT of the player proxies and previews
+<folder>/.dronedirector/flight/     raw flight data of the clips (flight.py)
 <folder>/cuts/                      export: <clip>_NN.mp4, segments.csv, _preview/
 
 subfolders (plan, default off): clips are also read from subfolders (not hidden ones, not the
@@ -126,6 +127,10 @@ class Project:
         """Player proxy of a clip (a path, or its key)."""
         key = clip if isinstance(clip, str) else self.key(clip)
         return self.ws / "proxy" / f"{key}.mp4"
+
+    def flight_file(self, clip):
+        """What is known about the flight data of a clip; the data itself is next to it (flight.py)."""
+        return self.ws / "flight" / f"{self.key(clip)}.json"
 
     def clips(self):
         return find_clips(self.folder, self.subfolders, (self.ws, self.out))

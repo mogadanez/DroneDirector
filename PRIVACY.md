@@ -38,6 +38,17 @@ It contains no video, frames, file names, folder paths, capture times or GPS. Da
 the last upload is not sent again. If the upload fails, it waits on your computer and is retried the next time
 the app starts.
 
+## Flight data
+
+DJI drones record flight data in the video file: position, speed, drone and gimbal angles, camera settings,
+time and the drone's serial number. Exported pieces do not have it, so the app copies it, and the clip's SRT
+file if there is one, to the hidden `.dronedirector/flight` folder next to your clips. That way it is not lost
+when you delete the original clips.
+
+It stays on your computer. None of the options above sends it. If you give someone the footage folder, the
+hidden folder goes with it and shows where you flew, just as the original clips do: delete
+`.dronedirector/flight` first if you do not want that.
+
 ## New-version check
 
 Once a day the app asks GitHub (`api.github.com`) for the latest DroneDirector release and shows a link when

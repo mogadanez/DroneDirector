@@ -35,14 +35,15 @@ BITRATE_RE = re.compile(r"^\d+(\.\d+)?[kKmM]?$")
 
 
 def run_ff(cmd, cwd=None):
-    """Run ffmpeg; RuntimeError with its own words when it fails. A source that stops answering is a
-    failure too: ffmpeg then ends early with exit code 0 and leaves a short file."""
+    """Run ffmpeg and return its output; RuntimeError with its own words when it fails. A source that
+    stops answering is a failure too: ffmpeg then ends early with exit code 0 and leaves a short file."""
     r = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, errors="replace")
     lines = [ln.strip() for ln in r.stderr.splitlines() if ln.strip()]
     broken = [ln for ln in lines if disk.IO_ERROR.search(ln)]
     if r.returncode or broken:
         why = broken[-1] if broken else " / ".join(lines[-2:])
         raise RuntimeError(why[-300:] or f"ffmpeg stopped with exit code {r.returncode}")
+    return r.stdout
 
 
 def video_length(path):

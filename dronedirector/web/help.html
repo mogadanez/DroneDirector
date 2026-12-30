@@ -232,6 +232,9 @@
       folder.</li>
     <li><b>Rescan folder</b> analyzes clips added to the folder and makes their player proxies. Clips already
       analyzed are not touched, so it is quick.</li>
+    <li><b>Flight data:</b> a scan also copies what a DJI drone recorded about the flight (position, speed, gimbal
+      angles) from each clip to the hidden <code>.dronedirector/flight</code> folder. Exported pieces do not have it,
+      and it would be lost with the original clip. It contains the location and is never sent anywhere.</li>
     <li><b>Footage on a network disk (NAS) or a USB drive:</b> when the disk drops out, an export or analysis waits
       a minute for it and goes on. If it stays away the job stops and says how far it got: reconnect the disk and
       press <b>Export</b> (or <b>Rescan folder</b>), only what is missing is done. The page keeps showing the last

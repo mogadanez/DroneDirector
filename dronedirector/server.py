@@ -10,7 +10,7 @@ from urllib.parse import unquote
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from . import analyze, disk, export, ffbin, jobs, recent, resolve, segment, telemetry, updates
+from . import analyze, disk, export, ffbin, flight, jobs, recent, resolve, segment, telemetry, updates
 from .project import EXPORT_DEFAULTS, Project
 
 WEB = Path(__file__).resolve().parent / "web"
@@ -79,11 +79,11 @@ class App:
         self.autoscan()
 
     def autoscan(self):
-        """Analyze new clips and make missing proxies in the background."""
+        """Analyze new clips, keep their flight data and make missing proxies in the background."""
         pr = self.project
         try:
             if pr and any(not analyze.usable(pr.cache_file(c)) or not pr.proxy_file(c).exists()
-                          for c in pr.clips()):
+                          or not flight.kept(c, pr.flight_file(c)) for c in pr.clips()):
                 self.start("scan", jobs.scan, True, False)
         except OSError as e:
             print(f"no scan, the disk is not reachable: {e}", flush=True)

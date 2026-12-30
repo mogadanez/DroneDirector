@@ -7,7 +7,7 @@ import time
 import traceback
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from . import analyze, disk, export, ffbin, telemetry
+from . import analyze, disk, export, ffbin, flight, telemetry
 
 
 def fmt(sec):
@@ -133,7 +133,7 @@ def recompute(project, guard):
 
 @needs_disk
 def scan(job, project, proxies=True, force=False):
-    """Motion analysis of new clips and player proxies, then recompute the plan."""
+    """Motion analysis of new clips, their raw flight data and player proxies, then recompute the plan."""
     clips = project.clips()
     for c in clips:                   # caches of an older analysis version
         for f in project.cache_file(c).parent.glob(f"{glob.escape(c.stem)}.*npz"):
@@ -141,13 +141,18 @@ def scan(job, project, proxies=True, force=False):
                 f.unlink()
     todo = [c for c in clips if force or not analyze.usable(project.cache_file(c))]
     ptodo = [c for c in clips if proxies and not project.proxy_file(c).exists()]
-    job.total, job.unit = len(todo) + len(ptodo), "clips"
+    ftodo = [c for c in clips if not flight.kept(c, project.flight_file(c))]
+    job.total, job.unit = len(ftodo) + len(todo) + len(ptodo), "clips"
     job.say(f"motion analysis: {len(clips)} clips, {len(todo)} {'to re-analyze' if force else 'new'}; "
-            f"player proxies: {len(ptodo)}")
+            f"flight data: {len(ftodo)}; player proxies: {len(ptodo)}")
 
     def one_analysis(c):
         sec = analyze.analyze(c, project.cache_file(c), force=force)
         return f"  analyzed {project.key(c)}: {sec:.0f} s"
+
+    def one_flight(c):
+        info = flight.keep(c, project.flight_file(c))
+        return f"  flight data {project.key(c)}: {flight.describe(info)}"
 
     def one_proxy(c):
         t0 = time.time()
@@ -156,7 +161,8 @@ def scan(job, project, proxies=True, force=False):
 
     guard, bad = Guard(job, project), []
     with ThreadPoolExecutor(4) as ex:
-        futs = {ex.submit(guard.run, one_analysis, c): (c, "analysis") for c in todo}
+        futs = {ex.submit(guard.run, one_flight, c): (c, "flight data") for c in ftodo}    # quick: first
+        futs.update({ex.submit(guard.run, one_analysis, c): (c, "analysis") for c in todo})
         futs.update({ex.submit(guard.run, one_proxy, c): (c, "player proxy") for c in ptodo})
         for f in as_completed(futs):
             c, what = futs[f]

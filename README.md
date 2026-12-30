@@ -23,8 +23,8 @@ Requirements:
 - footage from a drone that records **HLG**: made and tested with the DJI Air 3S (HEVC 10-bit HLG).
   Other DJI drones should work. Clips in Normal (Rec.709) or D-Log M are cut and exported too, colour
   untouched, as in HLG;
-- disk space: the analysis and the player proxies live in a hidden `.dronedirector` folder next to the
-  clips (about 5 % of the footage size); exported pieces go to `cuts/`.
+- disk space: the analysis, the player proxies and the flight data live in a hidden `.dronedirector` folder
+  next to the clips (about 5 % of the footage size); exported pieces go to `cuts/`.
 
 `DroneDirector.app` has everything inside: Python, the page in a native window and its own ffmpeg.
 Open it, pick a folder with clips (recent folders are listed on the start screen), review, export.
@@ -97,6 +97,8 @@ Strictness presets set all detector thresholds at once: `--preset strict | balan
 
 Single cutting params can be set with flags (`./dd scan --min-len 6 --speed-jump 1.8`), export ones with
 `--codec hevc --bitrate 130M --jobs 4 --force`. `./dd <command> -h` lists all flags.
+
+Tests: `.venv/bin/pip install -r requirements-dev.txt && .venv/bin/python -m pytest`.
 
 ## The plan: one JSON, both output and input
 
@@ -175,6 +177,10 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
   **HEVC** Main10. Each piece keeps the camera make and model (QuickTime tags) and `creation_time` =
   shooting time + piece start; no audio. DJI's per-frame data tracks (`djmd`, `dbgi`) are not carried:
   ffmpeg cannot write them to mp4.
+- **Flight data is kept.** A scan copies the `djmd` track (position, speed, drone and gimbal angles, camera
+  settings; about 0.5 MB per minute) and the clip's SRT file to `.dronedirector/flight/`, so they are not lost
+  with the original clip. `dbgi` is not kept. The data contains the location and the drone's serial number and is
+  never uploaded ([PRIVACY.md](PRIVACY.md)).
 - Quality: a re-encode, not a lossless cut (DJI puts a keyframe every second, so a stream copy could not
   cut where the piece starts). HEVC 10-bit at `source` bitrate measures PSNR ≈ 44 dB, SSIM ≈ 0.99 against
   the source: no visible difference.
@@ -194,6 +200,7 @@ are not exported. Gradual drift of direction/speed (`drift`, `speed_drift`) is o
 <folder>/.dronedirector/cache/     per-frame camera motion (npz)
 <folder>/.dronedirector/proxy/     player proxies for the page
 <folder>/.dronedirector/luts/      display LUT for the player and previews
+<folder>/.dronedirector/flight/    raw DJI flight data of each clip (djmd, SRT; json: packet times and sizes)
 <folder>/cuts/                     <clip>_NN.mp4, segments.csv, _preview/
 ~/Library/Application Support/DroneDirector/   recent folders, settings (data-sharing choices), outbox, update check
 ~/Library/Logs/DroneDirector/                  app log
